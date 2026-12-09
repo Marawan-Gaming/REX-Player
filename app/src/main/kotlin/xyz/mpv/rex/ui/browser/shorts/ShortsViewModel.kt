@@ -198,11 +198,6 @@ class ShortsViewModel(
             val idx = currentShorts.indexOfFirst { it.path == initialVideoPath }
             if (idx != -1) return idx
         }
-        val lastWatchedPath = browserPreferences.lastWatchedShortPath.get()
-        if (lastWatchedPath.isNotBlank()) {
-            val idx = currentShorts.indexOfFirst { it.path == lastWatchedPath }
-            if (idx != -1) return idx
-        }
         return 0
     }
 
