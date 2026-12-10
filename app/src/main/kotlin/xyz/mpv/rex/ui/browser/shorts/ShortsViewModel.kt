@@ -1,6 +1,7 @@
 package xyz.mpv.rex.ui.browser.shorts
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -29,6 +30,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import kotlin.random.Random
+
+enum class ShortsTab {
+    FOR_YOU,
+    LIKES,
+    FAVORITES
+}
 
 class ShortsViewModel(
     application: Application
@@ -39,18 +47,28 @@ class ShortsViewModel(
     private val metadataCache: VideoMetadataCacheRepository by inject()
     private val thumbnailRepository: ThumbnailRepository by inject()
 
-    private val _shorts = MutableStateFlow<List<Video>>(emptyList())
+    private val favoritesPrefs = application.getSharedPreferences(PREFS_FAVORITES, Context.MODE_PRIVATE)
+
+    private val _shorts = MutableStateFlow<List<Video>>(sessionAllShorts ?: emptyList())
     val shorts: StateFlow<List<Video>> = _shorts.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
+    private val _isLoading = MutableStateFlow(sessionAllShorts == null)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val _totalShortsCount = MutableStateFlow(0)
+    private val _totalShortsCount = MutableStateFlow(sessionAllShorts?.size ?: 0)
     val totalShortsCount: StateFlow<Int> = _totalShortsCount.asStateFlow()
+
+    private val _activeTab = MutableStateFlow(sessionActiveTab)
+    val activeTab: StateFlow<ShortsTab> = _activeTab.asStateFlow()
 
     val lovedPaths: StateFlow<Set<String>> = shortsMediaDao.observeAllShortsMedia()
         .map { list -> list.filter { it.isLoved }.map { it.path }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    private val _favoritePaths = MutableStateFlow(
+        favoritesPrefs.getStringSet(KEY_FAVORITE_PATHS, emptySet())?.toSet() ?: emptySet()
+    )
+    val favoritePaths: StateFlow<Set<String>> = _favoritePaths.asStateFlow()
 
     val blockedPaths: StateFlow<Set<String>> = shortsMediaDao.observeAllShortsMedia()
         .map { list -> list.filter { it.isBlocked }.map { it.path }.toSet() }
@@ -65,8 +83,41 @@ class ShortsViewModel(
     private var currentLoadedBlockedOnly: Boolean? = null
     private var loadJob: Job? = null
 
+    fun selectTab(tab: ShortsTab) {
+        sessionActiveTab = tab
+        _activeTab.value = tab
+    }
+
+    fun savePageForTab(tab: ShortsTab, page: Int) {
+        sessionPageByTab[tab] = page.coerceAtLeast(0)
+    }
+
+    fun getSavedPageForTab(tab: ShortsTab): Int {
+        return sessionPageByTab[tab] ?: 0
+    }
+
+    fun getDisplayedShorts(blockedOnly: Boolean): List<Video> {
+        val all = _shorts.value
+        if (blockedOnly) return all
+        return when (_activeTab.value) {
+            ShortsTab.FOR_YOU -> all
+            ShortsTab.LIKES -> all.filter { lovedPaths.value.contains(it.path) }
+            ShortsTab.FAVORITES -> all.filter { _favoritePaths.value.contains(it.path) }
+        }
+    }
+
     fun loadShorts(initialVideoPath: String? = null, blockedOnly: Boolean = false, forceRefresh: Boolean = false) {
+        if (!forceRefresh && !blockedOnly && initialVideoPath == null && sessionAllShorts != null) {
+            val cached = sessionAllShorts!!
+            currentLoadedBlockedOnly = false
+            _shorts.value = cached
+            _totalShortsCount.value = cached.size
+            _isLoading.value = false
+            return
+        }
+
         if (!forceRefresh && _shorts.value.isNotEmpty() && currentLoadedBlockedOnly == blockedOnly && initialVideoPath == null) {
+            _isLoading.value = false
             return
         }
 
@@ -76,15 +127,19 @@ class ShortsViewModel(
             currentLoadedBlockedOnly = blockedOnly
             _shorts.value = emptyList()
             _totalShortsCount.value = 0
-            pendingInitialVideo = null
 
             if (forceRefresh) {
+                sessionAllShorts = null
+                sessionPageByTab.clear()
                 browserPreferences.lastWatchedShortPath.set("")
             }
 
-            try {
-                val received = mutableListOf<Video>()
+            if (initialVideoPath != null) {
+                selectTab(ShortsTab.FOR_YOU)
+                sessionPageByTab[ShortsTab.FOR_YOU] = 0
+            }
 
+            try {
                 if (blockedOnly) {
                     val blockedShorts = loadBlockedShorts()
                     _totalShortsCount.value = blockedShorts.size
@@ -92,62 +147,37 @@ class ShortsViewModel(
                     return@launch
                 }
 
+                val received = mutableListOf<Video>()
+                var requestedInitial: Video? = null
+
                 ShortsDiscoveryOps.discoverShortsProgressively(
                     getApplication(),
                     shortsMediaDao,
                     metadataCache,
                     browserPreferences,
                 ).collect { video ->
-                    // The first item must be able to render before discovery finishes,
-                    // otherwise the spinner from #450 comes straight back.
-                    if (received.isEmpty()) {
-                        _isLoading.value = false
-                    }
-
-                    // Honor an explicit start video: hold it back until the rest of the
-                    // feed is known so it can be guaranteed to occupy page 0.
                     if (initialVideoPath != null && video.path == initialVideoPath) {
-                        pendingInitialVideo = video
-                        return@collect
+                        requestedInitial = video
+                    } else {
+                        received.add(video)
                     }
-                    received.add(video)
-                    _shorts.value = withInitialFirst(received)
-                    _totalShortsCount.value = received.size
                 }
 
-                // Discovery done: pin the requested video to the front, then interleave
-                // loved items through the remaining feed.
-                val initial = pendingInitialVideo
-                pendingInitialVideo = null
-                val ordered = if (initial != null) {
-                    listOf(initial) + interleave(received.filter { it.path != initial.path })
+                val random = Random(System.nanoTime())
+                val shuffled = received.shuffled(random)
+                val ordered = if (requestedInitial != null) {
+                    listOf(requestedInitial!!) + shuffled
                 } else {
-                    interleave(received)
+                    shuffled
                 }
+
+                sessionAllShorts = ordered
                 _shorts.value = ordered
                 _totalShortsCount.value = ordered.size
             } finally {
                 _isLoading.value = false
             }
         }
-    }
-
-    private var pendingInitialVideo: Video? = null
-
-    /**
-     * Keeps the requested start video in front while more discoveries land, so the
-     * pager does not jump once discovery finishes.
-     */
-    private fun withInitialFirst(received: List<Video>): List<Video> {
-        val pending = pendingInitialVideo ?: return received
-        return listOf(pending) + received
-    }
-
-    /** Applies the loved/other elastic ordering once the feed is complete. */
-    private fun interleave(videos: List<Video>): List<Video> {
-        val loved = videos.filter { lovedPaths.value.contains(it.path) }.shuffled().toMutableList()
-        val others = videos.filter { !lovedPaths.value.contains(it.path) }.shuffled().toMutableList()
-        return buildElasticFeed(loved, others)
     }
 
     /** Blocked-only feed; inherently a full scan, so it stays a single pass. */
@@ -191,49 +221,17 @@ class ShortsViewModel(
         }
     }
 
-    fun getInitialPageIndex(initialVideoPath: String? = null): Int {
-        val currentShorts = _shorts.value
+    fun getInitialPageIndex(initialVideoPath: String? = null, blockedOnly: Boolean = false): Int {
+        val currentShorts = getDisplayedShorts(blockedOnly)
         if (currentShorts.isEmpty()) return 0
         if (initialVideoPath != null) {
             val idx = currentShorts.indexOfFirst { it.path == initialVideoPath }
             if (idx != -1) return idx
         }
-        return 0
+        if (blockedOnly) return 0
+        return getSavedPageForTab(_activeTab.value).coerceIn(0, (currentShorts.size - 1).coerceAtLeast(0))
     }
 
-    private fun buildElasticFeed(
-        loved: MutableList<Video>,
-        others: MutableList<Video>,
-        targetOthersPerLoved: Int = 2
-    ): List<Video> {
-        if (loved.isEmpty()) return others.shuffled()
-        if (others.isEmpty()) return loved.shuffled()
-
-        val interleaved = mutableListOf<Video>()
-        
-        // Calculate dynamic ratio based on pool sizes
-        val effectiveRatio = if (others.size >= loved.size * targetOthersPerLoved) {
-            targetOthersPerLoved
-        } else {
-            // Gracefully degrade to 1:1 if we don't have enough "others"
-            maxOf(1, others.size / loved.size)
-        }
-
-        while (loved.isNotEmpty() || others.isNotEmpty()) {
-            val othersToTake = minOf(effectiveRatio, others.size)
-            repeat(othersToTake) { interleaved.add(others.removeAt(0)) }
-
-            if (loved.isNotEmpty()) interleaved.add(loved.removeAt(0))
-
-            // If others are exhausted, dump the rest of the loved videos
-            if (others.isEmpty() && loved.isNotEmpty()) {
-                interleaved.addAll(loved.shuffled())
-                loved.clear()
-            }
-        }
-        return interleaved
-    }
-    
     fun onShortSettled(video: Video) {
         browserPreferences.lastWatchedShortPath.set(video.path)
     }
@@ -267,10 +265,19 @@ class ShortsViewModel(
         viewModelScope.launch {
             val current = shortsMediaDao.getShortsMediaByPath(video.path)
             val isLoved = current?.isLoved ?: false
-            val newEntity = current?.copy(isLoved = !isLoved) 
+            val newEntity = current?.copy(isLoved = !isLoved)
                 ?: ShortsMediaEntity(path = video.path, isLoved = true)
             shortsMediaDao.upsert(newEntity)
         }
+    }
+
+    fun toggleFavorite(video: Video) {
+        val updated = _favoritePaths.value.toMutableSet()
+        if (!updated.add(video.path)) {
+            updated.remove(video.path)
+        }
+        _favoritePaths.value = updated.toSet()
+        favoritesPrefs.edit().putStringSet(KEY_FAVORITE_PATHS, HashSet(updated)).apply()
     }
 
     fun toggleBlock(video: Video) {
@@ -289,6 +296,14 @@ class ShortsViewModel(
             val updatedList = currentList.filter { it.path != video.path }
             _shorts.value = updatedList
             _totalShortsCount.value = updatedList.size
+            if (currentLoadedBlockedOnly == false) {
+                sessionAllShorts = updatedList
+            }
+            if (_favoritePaths.value.contains(video.path)) {
+                val updatedFavs = _favoritePaths.value - video.path
+                _favoritePaths.value = updatedFavs
+                favoritesPrefs.edit().putStringSet(KEY_FAVORITE_PATHS, HashSet(updatedFavs)).apply()
+            }
             shortsMediaDao.deleteByPath(video.path)
 
             withContext(NonCancellable + Dispatchers.IO) {
@@ -302,6 +317,13 @@ class ShortsViewModel(
     }
 
     companion object {
+        private const val PREFS_FAVORITES = "shorts_favorites_prefs"
+        private const val KEY_FAVORITE_PATHS = "favorite_paths"
+
+        private var sessionAllShorts: List<Video>? = null
+        private var sessionActiveTab: ShortsTab = ShortsTab.FOR_YOU
+        private val sessionPageByTab = mutableMapOf<ShortsTab, Int>()
+
         fun factory(application: Application) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = ShortsViewModel(application) as T
