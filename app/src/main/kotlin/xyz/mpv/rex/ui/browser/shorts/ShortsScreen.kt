@@ -1035,7 +1035,7 @@ private fun ShortPageItem(
                                 isPinching = true
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
-                                val newZoom = (currentZoomScale * zoomChange).coerceIn(1f, 4f)
+                                val newZoom = (currentZoomScale * zoomChange).coerceIn(1f, 8f)
                                 val maxPan = (newZoom - 1f) / (2f * newZoom)
                                 val newPanX = if (newZoom > 1.02f) {
                                     (currentPanX + panChange.x / (size.width * newZoom)).coerceIn(-maxPan, maxPan)
