@@ -89,7 +89,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,4 +106,72 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import xyz.mpv.rex.domain.media.model.Video
+import xyz.mpv.rex.presentation.Screen
+import xyz.mpv.rex.ui.browser.MainScreen
+import xyz.mpv.rex.ui.player.MPVView
+import xyz.mpv.rex.ui.preferences.BlockedShortsScreen
+import xyz.mpv.rex.ui.utils.LocalBackStack
+import xyz.mpv.rex.ui.utils.navigateBack
+import `is`.xyz.mpv.MPVLib
+import org.koin.compose.koinInject
+import xyz.mpv.rex.preferences.PlayerPreferences
+import xyz.mpv.rex.ui.player.PlayerTutorialManager
+import xyz.mpv.rex.preferences.preference.collectAsState
+import xyz.mpv.rex.preferences.BrowserPreferences
+import xyz.mpv.rex.ui.player.controls.components.glassSurface
+import xyz.mpv.rex.utils.media.MediaUtils
+import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
+import xyz.mpv.rex.ui.motion.RexPress
+import xyz.mpv.rex.ui.player.HeadlessPlaybackController
+import xyz.mpv.rex.ui.player.PlayerActivity
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlin.random.Random
+
+@Serializable
+data class ShortsScreen(
+    val initialVideoPath: String? = null,
+    val blockedOnly: Boolean = false
+) : Screen {
+
+    @Composable
+    override fun Content() {
+        val context = LocalContext.current
+        val backstack = LocalBackStack.current
+        val miniPlayerStateManager = koinInject<MiniPlayerStateManager>()
+        val headlessPlaybackController = koinInject<HeadlessPlaybackController>()
+        val playerPreferences = koinInject<PlayerPreferences>()
+        val keepScreenOnWhenPaused by playerPreferences.keepScreenOnWhenPaused.collectAsState()
+        val viewModel: ShortsViewModel = viewModel(
+            factory = ShortsViewModel.factory(context.applicationContext as android.app.Application)
+        )
+
+        val shorts by viewModel.shorts.collectAsState()
+        val isLoading by viewModel.isLoading.collectAsState()
+        val activeTab by viewModel.activeTab.collectAsState()
+        val lovedPaths by viewModel.lovedPaths.collectAsState()
+        val favoritePaths by viewModel.favoritePaths.collectAsState()
+        val blockedPaths by viewModel.blockedPaths.collectAsState()
+        val autoSwipe by viewModel.autoSwipe.collectAsState()
+        val currentSpeed by viewModel.currentSpeed.collectAsState()
+
+        val displayedShorts = remember(shorts, activeTab, lovedPaths, favoritePaths, blockedOnly) {
+            if (blockedOnly) {
+                shorts
+            } else {
+                when (activeTab) {
+                    ShortsTab.FOR_YOU
