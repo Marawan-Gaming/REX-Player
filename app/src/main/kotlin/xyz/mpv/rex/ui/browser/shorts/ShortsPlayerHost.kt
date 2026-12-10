@@ -34,14 +34,14 @@ fun ShortsPlayerHost(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    
+
     val mpvView = remember {
         val parser = context.resources.getLayout(R.layout.shorts_dummy_layout)
         var type: Int
         while (parser.next().also { type = it } != XmlPullParser.START_TAG && type != XmlPullParser.END_DOCUMENT) {
         }
         val attrs = Xml.asAttributeSet(parser)
-        
+
         MPVView(context, attrs).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -110,12 +110,23 @@ fun ShortsPlayerHost(
         MpvConfigSync.prepare(context)
 
         mpvView.initialize(context.filesDir.path, context.cacheDir.path)
-        MPVLib.setPropertyString("loop-file", "inf")
+        runCatching {
+            MPVLib.setPropertyString("loop-file", "inf")
+            MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+            MPVLib.setPropertyString("demuxer-readahead-secs", "20")
+            MPVLib.setPropertyString("audio-stream-silence", "no")
+            MPVLib.setPropertyString("audio-buffer", "0.04")
+            MPVLib.setPropertyString("cache-pause", "no")
+            MPVLib.setPropertyString("cache-pause-initial", "no")
+            MPVLib.setPropertyString("framedrop", "no")
+            MPVLib.setPropertyString("hr-seek", "yes")
+            MPVLib.setPropertyString("hr-seek-framedrop", "no")
+        }
         MPVLib.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64)
         MPVLib.addObserver(observer)
         onReady(mpvView)
-        
+
         onDispose {
             fileLoadedJob?.cancel()
             fileLoadedJob = null
