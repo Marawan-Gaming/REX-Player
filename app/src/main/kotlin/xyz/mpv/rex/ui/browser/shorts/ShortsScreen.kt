@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -84,7 +85,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -108,7 +112,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -143,8 +146,29 @@ import xyz.mpv.rex.ui.player.PlayerActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import kotlin.math.log2
 import kotlin.random.Random
+
+@Stable
+private class ShortsZoomState {
+    var scale by mutableFloatStateOf(1f)
+    var panX by mutableFloatStateOf(0f)
+    var panY by mutableFloatStateOf(0f)
+    val isZoomed: Boolean by derivedStateOf { scale > 1.02f }
+
+    fun update(newScale: Float, newPanX: Float, newPanY: Float) {
+        scale = newScale
+        panX = newPanX
+        panY = newPanY
+    }
+
+    fun reset() {
+        if (scale != 1f || panX != 0f || panY != 0f) {
+            scale = 1f
+            panX = 0f
+            panY = 0f
+        }
+    }
+}
 
 @Serializable
 data class ShortsScreen(
@@ -228,35 +252,12 @@ data class ShortsScreen(
                 var isDisposing by remember { mutableStateOf(false) }
                 var playingPageIndex by remember { mutableIntStateOf(0) }
 
-                var currentPlaybackProgress by remember { mutableFloatStateOf(0f) }
+                val currentPlaybackProgressState = remember { mutableFloatStateOf(0f) }
                 var currentPlaybackPaused by remember { mutableStateOf(false) }
                 var isManuallyPaused by remember { mutableStateOf(false) }
                 var isFreeModeEnabled by remember { mutableStateOf(false) }
 
-                var zoomScale by remember { mutableFloatStateOf(1f) }
-                var panX by remember { mutableFloatStateOf(0f) }
-                var panY by remember { mutableFloatStateOf(0f) }
-
-                fun applyZoomPan(scale: Float, newPanX: Float, newPanY: Float) {
-                    zoomScale = scale
-                    panX = newPanX
-                    panY = newPanY
-                    // Never touch MPV once we started tearing down — this is the crash cause
-                    // on back press when zoom is active.
-                    if (!isDisposing && mpvView != null) {
-                        runCatching {
-                            MPVLib.setPropertyDouble("video-zoom", log2(scale.toDouble()))
-                            MPVLib.setPropertyDouble("video-pan-x", newPanX.toDouble())
-                            MPVLib.setPropertyDouble("video-pan-y", newPanY.toDouble())
-                        }
-                    }
-                }
-
-                fun resetZoomPan() {
-                    if (zoomScale != 1f || panX != 0f || panY != 0f) {
-                        applyZoomPan(1f, 0f, 0f)
-                    }
-                }
+                val zoomState = remember { ShortsZoomState() }
 
                 val initialIndex = remember {
                     viewModel.getInitialPageIndex(initialVideoPath, blockedOnly)
@@ -272,7 +273,6 @@ data class ShortsScreen(
                 var hasRestoredInitialPage by remember { mutableStateOf(displayedShorts.isNotEmpty()) }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
-                val density = LocalDensity.current
                 val coroutineScope = rememberCoroutineScope()
                 var isLifecycleResumed by remember {
                     mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -285,8 +285,6 @@ data class ShortsScreen(
 
                 DisposableEffect(Unit) {
                     onDispose {
-                        // Mark disposing BEFORE ShortsPlayerHost tears down mpv.
-                        // No more MPVLib writes should happen past this point.
                         isDisposing = true
                         runCatching {
                             if (!blockedOnly && currentDisplayedShorts.isNotEmpty() && pagerState.pageCount > 0) {
@@ -296,8 +294,6 @@ data class ShortsScreen(
                                 )
                             }
                         }
-                        // Note: zoom/pan reset removed — it's re-applied on next video anyway,
-                        // and writing MPV during teardown was causing the SIGABRT crash.
                     }
                 }
 
@@ -315,7 +311,7 @@ data class ShortsScreen(
 
                 LaunchedEffect(activeTab) {
                     if (lastHandledTab != activeTab) {
-                        resetZoomPan()
+                        zoomState.reset()
                         val targetList = viewModel.getDisplayedShorts(blockedOnly)
                         if (targetList.isNotEmpty()) {
                             val savedPage = viewModel.getSavedPageForTab(activeTab)
@@ -332,21 +328,22 @@ data class ShortsScreen(
                     }
                 }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                    val heightPx = with(density) { maxHeight.toPx() }
-                    val totalScroll = if (displayedShorts.isNotEmpty()) {
-                        pagerState.currentPage + pagerState.currentPageOffsetFraction
-                    } else {
-                        0f
-                    }
-                    val scrollOffset = totalScroll * heightPx
-
+                BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
                             .graphicsLayer {
-                                translationY = -scrollOffset + (playingPageIndex * heightPx)
+                                val totalScroll = if (displayedShorts.isNotEmpty()) {
+                                    pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                } else {
+                                    0f
+                                }
+                                val scrollOffset = totalScroll * size.height
+                                scaleX = zoomState.scale
+                                scaleY = zoomState.scale
+                                translationX = zoomState.panX
+                                translationY = -scrollOffset + (playingPageIndex * size.height) + zoomState.panY
                                 alpha = if (
                                     playerEverReady &&
                                     displayedShorts.isNotEmpty() &&
@@ -366,7 +363,7 @@ data class ShortsScreen(
                                 }
                             },
                             onProgressUpdate = { timePos, duration ->
-                                currentPlaybackProgress = if (duration > 0) {
+                                currentPlaybackProgressState.floatValue = if (duration > 0) {
                                     (timePos / duration.toDouble()).toFloat().coerceIn(0f, 1f)
                                 } else {
                                     0f
@@ -445,19 +442,25 @@ data class ShortsScreen(
                     }
 
                     LaunchedEffect(mpvView) {
-                        if (mpvView != null) {
-                            MPVLib.setPropertyString("prefetch-playlist", "yes")
-                            MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
-                            MPVLib.setPropertyString("audio-stream-silence", "yes")
-                            MPVLib.setPropertyString("cache-pause", "no")
-                            MPVLib.setPropertyString("cache-pause-initial", "no")
-                            MPVLib.setPropertyString("audio-samplerate", "48000")
+                        if (mpvView != null && !isDisposing) {
+                            runCatching {
+                                MPVLib.setPropertyString("prefetch-playlist", "yes")
+                                MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+                                MPVLib.setPropertyString("demuxer-readahead-secs", "20")
+                                MPVLib.setPropertyString("audio-stream-silence", "yes")
+                                MPVLib.setPropertyString("cache-pause", "no")
+                                MPVLib.setPropertyString("cache-pause-initial", "no")
+                                MPVLib.setPropertyString("framedrop", "no")
+                                MPVLib.setPropertyString("hr-seek", "yes")
+                            }
                         }
                     }
 
                     LaunchedEffect(autoSwipe, mpvView) {
-                        if (mpvView != null) {
-                            MPVLib.setPropertyString("loop-file", if (autoSwipe) "no" else "inf")
+                        if (mpvView != null && !isDisposing) {
+                            runCatching {
+                                MPVLib.setPropertyString("loop-file", if (autoSwipe) "no" else "inf")
+                            }
                         }
                     }
 
@@ -467,11 +470,13 @@ data class ShortsScreen(
                     LaunchedEffect(targetPage, mpvView, currentVideoPath, activeTab, lastHandledTab) {
                         if (lastHandledTab != activeTab) return@LaunchedEffect
                         if (mpvView != null && !isDisposing) {
-                            resetZoomPan()
+                            zoomState.reset()
                             if (currentVideo != null) {
+                                currentPlaybackProgressState.floatValue = 0f
+                                isManuallyPaused = false
+                                currentPlaybackPaused = false
                                 runCatching { MPVLib.command("loadfile", currentVideo.path) }
                                 runCatching { MPVLib.setPropertyBoolean("pause", false) }
-                                isManuallyPaused = false
                                 viewModel.syncPlaybackSpeed()
                                 if (!blockedOnly && hasRestoredInitialPage) {
                                     viewModel.savePageForTab(activeTab, targetPage)
@@ -512,20 +517,18 @@ data class ShortsScreen(
                             isPlayerReady = playerEverReady,
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
-                            playbackProgress = currentPlaybackProgress,
+                            playbackProgressProvider = { currentPlaybackProgressState.floatValue },
                             playbackPaused = currentPlaybackPaused,
                             isFreeModeEnabled = isFreeModeEnabled,
-                            zoomScale = zoomScale,
-                            panX = panX,
-                            panY = panY,
-                            onZoomPanChange = { s, x, y -> applyZoomPan(s, x, y) },
-                            onResetZoom = { resetZoomPan() },
+                            zoomState = zoomState,
                             onFreeModeToggle = { isFreeModeEnabled = !isFreeModeEnabled },
                             onTogglePause = {
-                                val currentPause = MPVLib.getPropertyBoolean("pause") ?: false
-                                val nextPause = !currentPause
-                                MPVLib.setPropertyBoolean("pause", nextPause)
-                                isManuallyPaused = nextPause
+                                if (!isDisposing) {
+                                    val nextPause = !(currentPlaybackPaused || isManuallyPaused)
+                                    isManuallyPaused = nextPause
+                                    currentPlaybackPaused = nextPause
+                                    runCatching { MPVLib.setPropertyBoolean("pause", nextPause) }
+                                }
                             },
                             viewModel = viewModel,
                             onBack = {
@@ -841,14 +844,10 @@ private fun ShortsPager(
     isPlayerReady: Boolean,
     currentSpeed: Double,
     playingPageIndex: Int,
-    playbackProgress: Float,
+    playbackProgressProvider: () -> Float,
     playbackPaused: Boolean,
     isFreeModeEnabled: Boolean,
-    zoomScale: Float,
-    panX: Float,
-    panY: Float,
-    onZoomPanChange: (Float, Float, Float) -> Unit,
-    onResetZoom: () -> Unit,
+    zoomState: ShortsZoomState,
     onFreeModeToggle: () -> Unit,
     onTogglePause: () -> Unit,
     viewModel: ShortsViewModel,
@@ -862,7 +861,7 @@ private fun ShortsPager(
     VerticalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
-        userScrollEnabled = zoomScale <= 1.02f,
+        userScrollEnabled = !zoomState.isZoomed,
         beyondViewportPageCount = 5,
         key = { page -> if (page < shorts.size) shorts[page].path else "finished_end_card" }
     ) { page ->
@@ -880,14 +879,10 @@ private fun ShortsPager(
                 isFavorite = favoritePaths.contains(video.path),
                 isBlocked = blockedPaths.contains(video.path),
                 currentSpeed = currentSpeed,
-                playbackProgress = playbackProgress,
+                playbackProgressProvider = playbackProgressProvider,
                 playbackPaused = playbackPaused,
                 isFreeModeEnabled = isFreeModeEnabled,
-                zoomScale = zoomScale,
-                panX = panX,
-                panY = panY,
-                onZoomPanChange = onZoomPanChange,
-                onResetZoom = onResetZoom,
+                zoomState = zoomState,
                 onFreeModeToggle = onFreeModeToggle,
                 onTogglePause = onTogglePause,
                 viewModel = viewModel,
@@ -919,14 +914,10 @@ private fun ShortPageItem(
     isFavorite: Boolean,
     isBlocked: Boolean,
     currentSpeed: Double,
-    playbackProgress: Float,
+    playbackProgressProvider: () -> Float,
     playbackPaused: Boolean,
     isFreeModeEnabled: Boolean,
-    zoomScale: Float,
-    panX: Float,
-    panY: Float,
-    onZoomPanChange: (Float, Float, Float) -> Unit,
-    onResetZoom: () -> Unit,
+    zoomState: ShortsZoomState,
     onFreeModeToggle: () -> Unit,
     onTogglePause: () -> Unit,
     viewModel: ShortsViewModel,
@@ -937,8 +928,7 @@ private fun ShortPageItem(
 ) {
     val backstack = LocalBackStack.current
     val coroutineScope = rememberCoroutineScope()
-    var progress by remember { mutableFloatStateOf(0f) }
-    var isPaused by remember { mutableStateOf(false) }
+    val isPaused = isPlaying && playbackPaused
     var thumbnail by remember(video.path) { mutableStateOf<Bitmap?>(null) }
     var showInfo by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
@@ -958,14 +948,11 @@ private fun ShortPageItem(
     val currentIsCurrent by rememberUpdatedState(isCurrent)
     val currentIsSettled by rememberUpdatedState(isSettled)
     val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentIsPaused by rememberUpdatedState(isPaused)
     val currentIsLoved by rememberUpdatedState(isLoved)
     val currentOnTogglePause by rememberUpdatedState(onTogglePause)
     val currentOnLove by rememberUpdatedState(onLove)
-    val currentZoomScale by rememberUpdatedState(zoomScale)
-    val currentPanX by rememberUpdatedState(panX)
-    val currentPanY by rememberUpdatedState(panY)
-    val currentOnZoomPanChange by rememberUpdatedState(onZoomPanChange)
-    val currentOnResetZoom by rememberUpdatedState(onResetZoom)
+    val currentProgressProvider by rememberUpdatedState(playbackProgressProvider)
 
     LaunchedEffect(video.path, isCurrent) {
         if (isCurrent) {
@@ -975,7 +962,7 @@ private fun ShortPageItem(
     }
 
     LaunchedEffect(isPaused, isPlaying) {
-        if (isPaused && isPlaying) {
+        if (isPaused && isPlaying && (isSpeedLockedState || isLongPressSpeedActive)) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
             runCatching { MPVLib.setPropertyFloat("speed", 1.0f) }
@@ -1003,24 +990,6 @@ private fun ShortPageItem(
         }
     }
 
-    LaunchedEffect(playbackProgress, isPlaying, isSeeking) {
-        if (isPlaying) {
-            if (!isSeeking) {
-                progress = playbackProgress
-            }
-        } else {
-            progress = 0f
-        }
-    }
-
-    LaunchedEffect(playbackPaused, isPlaying) {
-        if (isPlaying) {
-            isPaused = playbackPaused
-        } else {
-            isPaused = false
-        }
-    }
-
     val progressBarHeight by animateDpAsState(
         targetValue = if (isSeeking) 12.dp else 4.dp,
         animationSpec = tween(300)
@@ -1029,6 +998,7 @@ private fun ShortPageItem(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            // 0. 120Hz GPU Persistent Focal-Point Pinch-to-Zoom & 1-Finger Pan
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1046,38 +1016,50 @@ private fun ShortPageItem(
                                 isPinching = true
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
-                                val newZoom = (currentZoomScale * zoomChange).coerceIn(1f, 8f)
-                                val maxPan = (newZoom - 1f) / (2f * newZoom)
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val oldZoom = zoomState.scale
+                                val newZoom = (oldZoom * zoomChange).coerceIn(1f, 8f)
+                                val effectiveZoom = newZoom / oldZoom
+                                val centerX = size.width / 2f
+                                val centerY = size.height / 2f
+                                val cRelX = if (centroid != Offset.Unspecified) centroid.x - centerX else 0f
+                                val cRelY = if (centroid != Offset.Unspecified) centroid.y - centerY else 0f
+                                val maxPanX = (size.width * (newZoom - 1f)) / 2f
+                                val maxPanY = (size.height * (newZoom - 1f)) / 2f
                                 val newPanX = if (newZoom > 1.02f) {
-                                    (currentPanX + panChange.x / (size.width * newZoom)).coerceIn(-maxPan, maxPan)
+                                    (cRelX * (1f - effectiveZoom) + (zoomState.panX + panChange.x) * effectiveZoom)
+                                        .coerceIn(-maxPanX, maxPanX)
                                 } else 0f
                                 val newPanY = if (newZoom > 1.02f) {
-                                    (currentPanY + panChange.y / (size.height * newZoom)).coerceIn(-maxPan, maxPan)
+                                    (cRelY * (1f - effectiveZoom) + (zoomState.panY + panChange.y) * effectiveZoom)
+                                        .coerceIn(-maxPanY, maxPanY)
                                 } else 0f
-                                currentOnZoomPanChange(newZoom, newPanX, newPanY)
+                                zoomState.update(newZoom, newPanX, newPanY)
                                 event.changes.forEach { if (it.pressed) it.consume() }
-                            } else if (pressedCount == 1 && !isPinching && currentIsCurrent && currentIsPlaying && currentZoomScale > 1.02f) {
+                            } else if (pressedCount == 1 && !isPinching && currentIsCurrent && currentIsPlaying && zoomState.isZoomed) {
                                 val panChange = event.calculatePan()
                                 totalDrag += panChange
                                 if (!isPanning && totalDrag.getDistance() > touchSlop) {
                                     isPanning = true
                                 }
                                 if (isPanning) {
-                                    val maxPan = (currentZoomScale - 1f) / (2f * currentZoomScale)
-                                    val newPanX = (currentPanX + panChange.x / (size.width * currentZoomScale)).coerceIn(-maxPan, maxPan)
-                                    val newPanY = (currentPanY + panChange.y / (size.height * currentZoomScale)).coerceIn(-maxPan, maxPan)
-                                    currentOnZoomPanChange(currentZoomScale, newPanX, newPanY)
+                                    val maxPanX = (size.width * (zoomState.scale - 1f)) / 2f
+                                    val maxPanY = (size.height * (zoomState.scale - 1f)) / 2f
+                                    val newPanX = (zoomState.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                    val newPanY = (zoomState.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                    zoomState.update(zoomState.scale, newPanX, newPanY)
                                     event.changes.forEach { if (it.pressed) it.consume() }
                                 }
                             }
                         } while (event.changes.any { it.pressed })
 
-                        if (isPinching && currentZoomScale <= 1.02f) {
-                            currentOnResetZoom()
+                        if (isPinching && !zoomState.isZoomed) {
+                            zoomState.reset()
                         }
                     }
                 }
             }
+            // 1. Taps (pause/resume) and Double Taps (reset zoom OR like/confetti)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -1086,15 +1068,15 @@ private fun ShortPageItem(
                         val bottomThreshold = screenHeight * 0.9f
                         if (offset.y in topThreshold..bottomThreshold) {
                             if (currentIsCurrent && currentIsPlaying) {
-                                playPauseTrigger = System.currentTimeMillis()
                                 currentOnTogglePause()
+                                playPauseTrigger = System.currentTimeMillis()
                             }
                         }
                     },
                     onDoubleTap = { offset ->
                         if (currentIsCurrent) {
-                            if (currentZoomScale > 1.02f) {
-                                currentOnResetZoom()
+                            if (zoomState.isZoomed) {
+                                zoomState.reset()
                                 return@detectTapGestures
                             }
                             heartTapOffset = offset
@@ -1112,6 +1094,7 @@ private fun ShortPageItem(
                     }
                 )
             }
+            // 2. Left/Right long press speed-up (temporary while holding)
             .pointerInput(holdForMultipleSpeed, isSpeedLockedState) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1120,17 +1103,17 @@ private fun ShortPageItem(
                         val screenWidth = size.width.toFloat()
                         val isLeftOrRight = startX < screenWidth * 0.35f || startX > screenWidth * 0.65f
 
-                        if (isLeftOrRight && currentIsCurrent && currentIsPlaying && !isPaused && currentZoomScale <= 1.02f) {
+                        if (isLeftOrRight && currentIsCurrent && currentIsPlaying && !currentIsPaused && !zoomState.isZoomed) {
                             var longPressTriggered = false
                             val job = coroutineScope.launch {
                                 delay(400)
                                 longPressTriggered = true
                                 isLongPressSpeedActive = true
-                                MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
+                                runCatching { MPVLib.setPropertyFloat("speed", holdForMultipleSpeed) }
                                 view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                             }
 
-                            var pointerId = down.id
+                            val pointerId = down.id
                             do {
                                 val event = awaitPointerEvent()
                                 if (event.changes.count { it.pressed } > 1) {
@@ -1138,7 +1121,7 @@ private fun ShortPageItem(
                                     if (longPressTriggered) {
                                         isLongPressSpeedActive = false
                                         val targetSpeed = if (isSpeedLockedState) holdForMultipleSpeed else 1.0f
-                                        MPVLib.setPropertyFloat("speed", targetSpeed)
+                                        runCatching { MPVLib.setPropertyFloat("speed", targetSpeed) }
                                         longPressTriggered = false
                                     }
                                     continue
@@ -1150,7 +1133,7 @@ private fun ShortPageItem(
                                         if (longPressTriggered) {
                                             isLongPressSpeedActive = false
                                             val targetSpeed = if (isSpeedLockedState) holdForMultipleSpeed else 1.0f
-                                            MPVLib.setPropertyFloat("speed", targetSpeed)
+                                            runCatching { MPVLib.setPropertyFloat("speed", targetSpeed) }
                                         }
                                     }
                                 }
@@ -1160,23 +1143,23 @@ private fun ShortPageItem(
                     }
                 }
             }
+            // 3. Center drag seeking
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         val screenWidth = size.width.toFloat()
                         val isCenter = offset.x in (screenWidth * 0.35f)..(screenWidth * 0.65f)
-                        if (currentIsSettled && currentIsPlaying && isCenter && currentZoomScale <= 1.02f) {
+                        if (currentIsSettled && currentIsPlaying && isCenter && !zoomState.isZoomed) {
                             isSeeking = true
-                            seekProgress = progress
+                            seekProgress = currentProgressProvider()
                         }
                     },
                     onDragEnd = {
                         if (isSeeking) {
-                            val duration = MPVLib.getPropertyInt("duration") ?: 0
+                            val duration = runCatching { MPVLib.getPropertyInt("duration") }.getOrNull() ?: 0
                             if (duration > 0) {
                                 val newPos = (seekProgress * duration).toInt()
-                                MPVLib.setPropertyInt("time-pos", newPos)
-                                progress = seekProgress
+                                runCatching { MPVLib.setPropertyInt("time-pos", newPos) }
                             }
                             isSeeking = false
                         }
@@ -1305,7 +1288,11 @@ private fun ShortPageItem(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 LinearProgressIndicator(
-                    progress = { if (isSeeking) seekProgress else progress },
+                    progress = {
+                        if (isSeeking) seekProgress
+                        else if (isPlaying) playbackProgressProvider()
+                        else 0f
+                    },
                     modifier = Modifier.fillMaxWidth().height(progressBarHeight).clip(RoundedCornerShape(50)),
                     color = if (isSeeking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                     trackColor = Color.White.copy(alpha = 0.25f)
@@ -1337,7 +1324,7 @@ private fun ShortPageItem(
                     .background(Color.Black.copy(alpha = 0.3f)),
                 contentAlignment = Alignment.Center
             ) {
-                val duration = MPVLib.getPropertyInt("duration") ?: 0
+                val duration = runCatching { MPVLib.getPropertyInt("duration") }.getOrNull() ?: 0
                 val currentSeekTime = (seekProgress * duration).toInt()
                 Text(
                     text = xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(currentSeekTime.toLong() * 1000),
@@ -1379,10 +1366,12 @@ private fun ShortPageItem(
                 isSpeedLocked = isSpeedLockedState,
                 onToggleSpeedLock = { locked ->
                     isSpeedLockedState = locked
-                    if (locked) {
-                        MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
-                    } else {
-                        MPVLib.setPropertyFloat("speed", 1.0f)
+                    runCatching {
+                        if (locked) {
+                            MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
+                        } else {
+                            MPVLib.setPropertyFloat("speed", 1.0f)
+                        }
                     }
                 },
                 onShare = {
@@ -1429,10 +1418,12 @@ private fun ShortPageItem(
                                 null
                             }
 
-                            if (nextVideo != null) {
-                                MPVLib.command("loadfile", nextVideo.path)
-                            } else {
-                                MPVLib.command("stop")
+                            runCatching {
+                                if (nextVideo != null) {
+                                    MPVLib.command("loadfile", nextVideo.path)
+                                } else {
+                                    MPVLib.command("stop")
+                                }
                             }
 
                             viewModel.deleteShort(video)
@@ -1607,7 +1598,7 @@ private fun MoreActionsSheet(
                         }
                         playerPreferences.holdForMultipleSpeed.set(nextSpeed)
                         if (isSpeedLocked) {
-                            MPVLib.setPropertyFloat("speed", nextSpeed)
+                            runCatching { MPVLib.setPropertyFloat("speed", nextSpeed) }
                         }
                     },
                     onLongClick = {
