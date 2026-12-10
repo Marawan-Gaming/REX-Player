@@ -797,7 +797,7 @@ private fun ShortsPager(
     VerticalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize(),
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = 5,
         key = { page -> if (page < shorts.size) shorts[page].path else "finished_end_card" }
     ) { page ->
         if (page < shorts.size) {
@@ -861,7 +861,7 @@ private fun ShortPageItem(
     val coroutineScope = rememberCoroutineScope()
     var progress by remember { mutableFloatStateOf(0f) }
     var isPaused by remember { mutableStateOf(false) }
-    var thumbnail by remember { mutableStateOf<Bitmap?>(null) }
+    var thumbnail by remember(video.path) { mutableStateOf<Bitmap?>(null) }
     var showInfo by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
@@ -877,14 +877,21 @@ private fun ShortPageItem(
     var lastTapTime by remember { mutableStateOf(0L) }
     var lastTapPosition by remember { mutableStateOf(Offset.Zero) }
 
-    LaunchedEffect(video.path) {
-        isSpeedLockedState = false
-        isLongPressSpeedActive = false
-        MPVLib.setPropertyFloat("speed", 1.0f)
+    val currentIsSettled by rememberUpdatedState(isSettled)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentIsLoved by rememberUpdatedState(isLoved)
+    val currentOnTogglePause by rememberUpdatedState(onTogglePause)
+    val currentOnLove by rememberUpdatedState(onLove)
+
+    LaunchedEffect(video.path, isSettled) {
+        if (isSettled) {
+            isSpeedLockedState = false
+            isLongPressSpeedActive = false
+        }
     }
 
-    LaunchedEffect(isPaused) {
-        if (isPaused) {
+    LaunchedEffect(isPaused, isPlaying) {
+        if (isPaused && isPlaying) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
             MPVLib.setPropertyFloat("speed", 1.0f)
@@ -926,7 +933,7 @@ private fun ShortPageItem(
     }
 
     LaunchedEffect(isPaused) {
-        if (isPlayerReady) {
+        if (isPlayerReady && isPlaying) {
             playPauseTrigger = System.currentTimeMillis()
         }
     }
@@ -947,13 +954,13 @@ private fun ShortPageItem(
                         val topThreshold = screenHeight * 0.1f
                         val bottomThreshold = screenHeight * 0.9f
                         if (offset.y in topThreshold..bottomThreshold) {
-                            if (isSettled && isPlaying) {
-                                onTogglePause()
+                            if (currentIsSettled && currentIsPlaying) {
+                                currentOnTogglePause()
                             }
                         }
                     },
                     onDoubleTap = { offset ->
-                        if (isSettled) {
+                        if (currentIsSettled) {
                             heartTapOffset = offset
                             coroutineScope.launch {
                                 heartAlpha.snapTo(1f)
@@ -965,7 +972,7 @@ private fun ShortPageItem(
                                 launch { heartAlpha.animateTo(0f, tween(400)) }
                             }
                             // Double click only ADDS love, never removes it.
-                            if (!isLoved) onLove()
+                            if (!currentIsLoved) currentOnLove()
                         }
                     }
                 )
@@ -979,7 +986,7 @@ private fun ShortPageItem(
                         val screenWidth = size.width.toFloat()
                         val isLeftOrRight = startX < screenWidth * 0.35f || startX > screenWidth * 0.65f
 
-                        if (isLeftOrRight && isSettled && isPlaying && !isPaused) {
+                        if (isLeftOrRight && currentIsSettled && currentIsPlaying && !isPaused) {
                             var longPressTriggered = false
                             val job = coroutineScope.launch {
                                 delay(400)
@@ -1015,7 +1022,7 @@ private fun ShortPageItem(
                     onDragStart = { offset ->
                         val screenWidth = size.width.toFloat()
                         val isCenter = offset.x in (screenWidth * 0.35f)..(screenWidth * 0.65f)
-                        if (isSettled && isPlaying && isCenter) {
+                        if (currentIsSettled && currentIsPlaying && isCenter) {
                             isSeeking = true
                             seekProgress = progress
                         }
@@ -1047,7 +1054,7 @@ private fun ShortPageItem(
 
         Crossfade(
             targetState = showThumbnail,
-            animationSpec = tween(300),
+            animationSpec = tween(100),
             label = "thumbnail_fade"
         ) { targetShowThumbnail ->
             if (targetShowThumbnail) {
