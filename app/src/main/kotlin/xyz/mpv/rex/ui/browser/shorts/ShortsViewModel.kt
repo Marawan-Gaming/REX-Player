@@ -3,6 +3,9 @@ package xyz.mpv.rex.ui.browser.shorts
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.util.LruCache
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -235,7 +238,26 @@ class ShortsViewModel(
     }
 
     suspend fun getThumbnail(video: Video): Bitmap? {
-        return null
+        thumbnailCache.get(video.path)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(video.path)
+                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 540, 960)
+                } else {
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                bitmap?.also { thumbnailCache.put(video.path, it) }
+            } catch (_: Exception) {
+                null
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     fun syncPlaybackSpeed() {
@@ -297,6 +319,7 @@ class ShortsViewModel(
             if (currentLoadedBlockedOnly == false) {
                 sessionAllShorts = updatedList
             }
+            thumbnailCache.remove(video.path)
             if (_favoritePaths.value.contains(video.path)) {
                 val updatedFavs = _favoritePaths.value - video.path
                 _favoritePaths.value = updatedFavs
@@ -318,6 +341,7 @@ class ShortsViewModel(
         private const val PREFS_FAVORITES = "shorts_favorites_prefs"
         private const val KEY_FAVORITE_PATHS = "favorite_paths"
 
+        private val thumbnailCache = LruCache<String, Bitmap>(30)
         private var sessionAllShorts: List<Video>? = null
         private var sessionActiveTab: ShortsTab = ShortsTab.FOR_YOU
         private val sessionPageByTab = mutableMapOf<ShortsTab, Int>()
