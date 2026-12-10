@@ -225,6 +225,7 @@ data class ShortsScreen(
                 var mpvView by remember { mutableStateOf<MPVView?>(null) }
                 var isPlayerReady by remember { mutableStateOf(false) }
                 var playerEverReady by remember { mutableStateOf(false) }
+                var isDisposing by remember { mutableStateOf(false) }
                 var playingPageIndex by remember { mutableIntStateOf(0) }
 
                 var currentPlaybackProgress by remember { mutableFloatStateOf(0f) }
@@ -240,7 +241,9 @@ data class ShortsScreen(
                     zoomScale = scale
                     panX = newPanX
                     panY = newPanY
-                    if (mpvView != null) {
+                    // Never touch MPV once we started tearing down — this is the crash cause
+                    // on back press when zoom is active.
+                    if (!isDisposing && mpvView != null) {
                         runCatching {
                             MPVLib.setPropertyDouble("video-zoom", log2(scale.toDouble()))
                             MPVLib.setPropertyDouble("video-pan-x", newPanX.toDouble())
@@ -282,16 +285,9 @@ data class ShortsScreen(
 
                 DisposableEffect(Unit) {
                     onDispose {
-                        // Guard against MPV already being destroyed during teardown — calling
-                        // MPVLib on a dead context aborts the process (SIGABRT). runCatching
-                        // won't catch native aborts but prevents Kotlin-level errors here.
-                        runCatching {
-                            if (mpvView != null) {
-                                MPVLib.setPropertyDouble("video-zoom", 0.0)
-                                MPVLib.setPropertyDouble("video-pan-x", 0.0)
-                                MPVLib.setPropertyDouble("video-pan-y", 0.0)
-                            }
-                        }
+                        // Mark disposing BEFORE ShortsPlayerHost tears down mpv.
+                        // No more MPVLib writes should happen past this point.
+                        isDisposing = true
                         runCatching {
                             if (!blockedOnly && currentDisplayedShorts.isNotEmpty() && pagerState.pageCount > 0) {
                                 viewModel.savePageForTab(
@@ -300,6 +296,8 @@ data class ShortsScreen(
                                 )
                             }
                         }
+                        // Note: zoom/pan reset removed — it's re-applied on next video anyway,
+                        // and writing MPV during teardown was causing the SIGABRT crash.
                     }
                 }
 
@@ -450,12 +448,9 @@ data class ShortsScreen(
                         if (mpvView != null) {
                             MPVLib.setPropertyString("prefetch-playlist", "yes")
                             MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
-                            // Keep audio device open while paused (feeds silence).
                             MPVLib.setPropertyString("audio-stream-silence", "yes")
-                            // Don't enter MPV buffering state on resume.
                             MPVLib.setPropertyString("cache-pause", "no")
                             MPVLib.setPropertyString("cache-pause-initial", "no")
-                            // Pin sample rate so Android audio HAL doesn't renegotiate on resume.
                             MPVLib.setPropertyString("audio-samplerate", "48000")
                         }
                     }
@@ -471,7 +466,7 @@ data class ShortsScreen(
                     val currentVideoPath = currentVideo?.path
                     LaunchedEffect(targetPage, mpvView, currentVideoPath, activeTab, lastHandledTab) {
                         if (lastHandledTab != activeTab) return@LaunchedEffect
-                        if (mpvView != null) {
+                        if (mpvView != null && !isDisposing) {
                             resetZoomPan()
                             if (currentVideo != null) {
                                 runCatching { MPVLib.command("loadfile", currentVideo.path) }
@@ -983,7 +978,7 @@ private fun ShortPageItem(
         if (isPaused && isPlaying) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
-            MPVLib.setPropertyFloat("speed", 1.0f)
+            runCatching { MPVLib.setPropertyFloat("speed", 1.0f) }
         }
     }
 
@@ -1002,7 +997,6 @@ private fun ShortPageItem(
         thumbnail = viewModel.getThumbnail(video)
     }
 
-    // Preload next video's thumbnail so the swipe shows it instantly.
     LaunchedEffect(isCurrent, nextVideo?.path) {
         if (isCurrent && nextVideo != null) {
             viewModel.getThumbnail(nextVideo)
