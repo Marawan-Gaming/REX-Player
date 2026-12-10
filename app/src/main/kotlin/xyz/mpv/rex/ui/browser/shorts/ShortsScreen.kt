@@ -6,21 +6,23 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,40 +35,47 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.ui.draw.scale
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -76,11 +85,11 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.res.stringResource
-import xyz.mpv.rex.R
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,6 +110,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,6 +123,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -124,28 +135,32 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import `is`.xyz.mpv.MPVLib
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import org.koin.compose.koinInject
+import xyz.mpv.rex.R
 import xyz.mpv.rex.domain.media.model.Video
+import xyz.mpv.rex.preferences.BrowserPreferences
+import xyz.mpv.rex.preferences.PlayerPreferences
+import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.ui.browser.MainScreen
-import xyz.mpv.rex.ui.player.MPVView
-import xyz.mpv.rex.ui.preferences.BlockedShortsScreen
-import xyz.mpv.rex.ui.utils.LocalBackStack
-import xyz.mpv.rex.ui.utils.navigateBack
-import `is`.xyz.mpv.MPVLib
-import org.koin.compose.koinInject
-import xyz.mpv.rex.preferences.PlayerPreferences
-import xyz.mpv.rex.ui.player.PlayerTutorialManager
-import xyz.mpv.rex.preferences.preference.collectAsState
-import xyz.mpv.rex.preferences.BrowserPreferences
-import xyz.mpv.rex.ui.player.controls.components.glassSurface
-import xyz.mpv.rex.utils.media.MediaUtils
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
 import xyz.mpv.rex.ui.motion.RexPress
 import xyz.mpv.rex.ui.player.HeadlessPlaybackController
+import xyz.mpv.rex.ui.player.MPVView
 import xyz.mpv.rex.ui.player.PlayerActivity
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
+import xyz.mpv.rex.ui.player.PlayerTutorialManager
+import xyz.mpv.rex.ui.player.controls.components.glassSurface
+import xyz.mpv.rex.ui.preferences.BlockedShortsScreen
+import xyz.mpv.rex.ui.utils.LocalBackStack
+import xyz.mpv.rex.ui.utils.navigateBack
+import xyz.mpv.rex.utils.media.MediaUtils
+import kotlin.math.abs
 import kotlin.random.Random
 
 @Stable
@@ -168,6 +183,101 @@ private class ShortsZoomState {
             panY = 0f
         }
     }
+}
+
+private object ShortsExtrasStore {
+    private const val PREFS_NAME = "shorts_extras_prefs"
+    private const val KEY_WATCHED = "watched_paths"
+    private const val KEY_UNWATCHED_ONLY = "unwatched_only"
+    private const val KEY_COLLECTIONS = "collection_names"
+    private const val KEY_COL_PREFIX = "col_items_"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun loadWatched(context: Context): Set<String> =
+        HashSet(prefs(context).getStringSet(KEY_WATCHED, emptySet()) ?: emptySet())
+
+    fun saveWatched(context: Context, paths: Set<String>) {
+        prefs(context).edit().putStringSet(KEY_WATCHED, HashSet(paths)).apply()
+    }
+
+    fun loadUnwatchedOnly(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_UNWATCHED_ONLY, false)
+
+    fun saveUnwatchedOnly(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_UNWATCHED_ONLY, enabled).apply()
+    }
+
+    fun loadCollections(context: Context): Map<String, Set<String>> {
+        val p = prefs(context)
+        val names = HashSet(p.getStringSet(KEY_COLLECTIONS, emptySet()) ?: emptySet())
+        return names.sorted().associateWith { name ->
+            HashSet(p.getStringSet(KEY_COL_PREFIX + name, emptySet()) ?: emptySet())
+        }
+    }
+
+    fun saveCollections(context: Context, collections: Map<String, Set<String>>) {
+        val p = prefs(context)
+        val oldNames = HashSet(p.getStringSet(KEY_COLLECTIONS, emptySet()) ?: emptySet())
+        val editor = p.edit()
+        oldNames.forEach { old ->
+            if (!collections.containsKey(old)) {
+                editor.remove(KEY_COL_PREFIX + old)
+            }
+        }
+        editor.putStringSet(KEY_COLLECTIONS, HashSet(collections.keys))
+        collections.forEach { (name, items) ->
+            editor.putStringSet(KEY_COL_PREFIX + name, HashSet(items))
+        }
+        editor.apply()
+    }
+}
+
+private suspend fun extractAccentColor(bitmap: Bitmap): Color? = withContext(Dispatchers.Default) {
+    runCatching {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return@runCatching null
+        val stepX = (bitmap.width / 16).coerceAtLeast(1)
+        val stepY = (bitmap.height / 16).coerceAtLeast(1)
+        val bucketCounts = IntArray(12)
+        val bucketHueSum = FloatArray(12)
+        val bucketSatSum = FloatArray(12)
+        val bucketValSum = FloatArray(12)
+        val hsv = FloatArray(3)
+
+        var y = stepY / 2
+        while (y < bitmap.height) {
+            var x = stepX / 2
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                android.graphics.Color.colorToHSV(pixel, hsv)
+                if (hsv[1] >= 0.30f && hsv[2] in 0.25f..0.95f) {
+                    val bucket = ((hsv[0] / 30f).toInt()).coerceIn(0, 11)
+                    bucketCounts[bucket]++
+                    bucketHueSum[bucket] += hsv[0]
+                    bucketSatSum[bucket] += hsv[1]
+                    bucketValSum[bucket] += hsv[2]
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+
+        var bestBucket = -1
+        var bestCount = 0
+        for (i in 0 until 12) {
+            if (bucketCounts[i] > bestCount) {
+                bestCount = bucketCounts[i]
+                bestBucket = i
+            }
+        }
+        if (bestBucket == -1 || bestCount < 3) return@runCatching null
+
+        val hue = bucketHueSum[bestBucket] / bestCount
+        val sat = (bucketSatSum[bestBucket] / bestCount).coerceIn(0.55f, 0.85f)
+        val value = (bucketValSum[bestBucket] / bestCount).coerceIn(0.78f, 0.98f)
+        Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
+    }.getOrNull()
 }
 
 @Serializable
@@ -197,15 +307,42 @@ data class ShortsScreen(
         val autoSwipe by viewModel.autoSwipe.collectAsState()
         val currentSpeed by viewModel.currentSpeed.collectAsState()
 
-        val displayedShorts = remember(shorts, activeTab, lovedPaths, favoritePaths, blockedOnly) {
-            if (blockedOnly) {
+        var watchedPaths by remember { mutableStateOf(ShortsExtrasStore.loadWatched(context)) }
+        var unwatchedOnly by remember { mutableStateOf(ShortsExtrasStore.loadUnwatchedOnly(context)) }
+        var sessionAllowedPaths by remember { mutableStateOf(emptySet<String>()) }
+        var collections by remember { mutableStateOf(ShortsExtrasStore.loadCollections(context)) }
+        var selectedCollection by remember { mutableStateOf<String?>(null) }
+        var showSearchDialog by remember { mutableStateOf(false) }
+        var pendingJumpPath by remember { mutableStateOf<String?>(null) }
+
+        val displayedShorts = remember(
+            shorts,
+            activeTab,
+            lovedPaths,
+            favoritePaths,
+            blockedOnly,
+            selectedCollection,
+            collections,
+            unwatchedOnly,
+            watchedPaths,
+            sessionAllowedPaths
+        ) {
+            val base = if (blockedOnly) {
                 shorts
+            } else if (selectedCollection != null) {
+                val paths = collections[selectedCollection].orEmpty()
+                shorts.filter { paths.contains(it.path) }
             } else {
                 when (activeTab) {
                     ShortsTab.FOR_YOU -> shorts
                     ShortsTab.LIKES -> shorts.filter { lovedPaths.contains(it.path) }
                     ShortsTab.FAVORITES -> shorts.filter { favoritePaths.contains(it.path) }
                 }
+            }
+            if (!blockedOnly && unwatchedOnly) {
+                base.filter { !watchedPaths.contains(it.path) || sessionAllowedPaths.contains(it.path) }
+            } else {
+                base
             }
         }
 
@@ -282,12 +419,13 @@ data class ShortsScreen(
                 val currentAutoSwipe by rememberUpdatedState(autoSwipe)
                 val currentActiveTab by rememberUpdatedState(activeTab)
                 val currentIsManuallyPaused by rememberUpdatedState(isManuallyPaused)
+                val currentSelectedCollection by rememberUpdatedState(selectedCollection)
 
                 DisposableEffect(Unit) {
                     onDispose {
                         isDisposing = true
                         runCatching {
-                            if (!blockedOnly && currentDisplayedShorts.isNotEmpty() && pagerState.pageCount > 0) {
+                            if (!blockedOnly && currentSelectedCollection == null && currentDisplayedShorts.isNotEmpty() && pagerState.pageCount > 0) {
                                 viewModel.savePageForTab(
                                     currentActiveTab,
                                     pagerState.currentPage.coerceIn(0, (currentDisplayedShorts.size - 1).coerceAtLeast(0))
@@ -312,19 +450,49 @@ data class ShortsScreen(
                 LaunchedEffect(activeTab) {
                     if (lastHandledTab != activeTab) {
                         zoomState.reset()
-                        val targetList = viewModel.getDisplayedShorts(blockedOnly)
-                        if (targetList.isNotEmpty()) {
-                            val savedPage = viewModel.getSavedPageForTab(activeTab)
-                                .coerceIn(0, (targetList.size - 1).coerceAtLeast(0))
-                            playingPageIndex = savedPage
-                            pagerState.scrollToPage(savedPage)
-                            hasRestoredInitialPage = true
-                        } else {
-                            isPlayerReady = false
-                            playerEverReady = false
-                            runCatching { MPVLib.setPropertyBoolean("pause", true) }
+                        sessionAllowedPaths = emptySet()
+                        if (selectedCollection == null) {
+                            val targetList = displayedShorts
+                            if (targetList.isNotEmpty()) {
+                                val savedPage = viewModel.getSavedPageForTab(activeTab)
+                                    .coerceIn(0, (targetList.size - 1).coerceAtLeast(0))
+                                playingPageIndex = savedPage
+                                pagerState.scrollToPage(savedPage)
+                                hasRestoredInitialPage = true
+                            } else {
+                                isPlayerReady = false
+                                playerEverReady = false
+                                runCatching { MPVLib.setPropertyBoolean("pause", true) }
+                            }
                         }
                         lastHandledTab = activeTab
+                    }
+                }
+
+                LaunchedEffect(selectedCollection, unwatchedOnly) {
+                    if (pendingJumpPath != null) return@LaunchedEffect
+                    zoomState.reset()
+                    if (displayedShorts.isNotEmpty()) {
+                        val safePage = pagerState.currentPage.coerceIn(0, (displayedShorts.size - 1).coerceAtLeast(0))
+                        if (safePage != pagerState.currentPage) {
+                            playingPageIndex = safePage
+                            pagerState.scrollToPage(safePage)
+                        }
+                    } else {
+                        isPlayerReady = false
+                        playerEverReady = false
+                        runCatching { MPVLib.setPropertyBoolean("pause", true) }
+                    }
+                }
+
+                LaunchedEffect(pendingJumpPath, displayedShorts) {
+                    val jumpPath = pendingJumpPath ?: return@LaunchedEffect
+                    val idx = displayedShorts.indexOfFirst { it.path == jumpPath }
+                    if (idx != -1) {
+                        zoomState.reset()
+                        playingPageIndex = idx
+                        pagerState.scrollToPage(idx)
+                        pendingJumpPath = null
                     }
                 }
 
@@ -427,9 +595,32 @@ data class ShortsScreen(
                         (!isPlaybackPaused || keepScreenOnWhenPaused)
 
                     DisposableEffect(shouldKeepScreenOn) {
-                        view.keepScreenOn = shouldKeepScreenOn
-                        onDispose {
+                        val window = view.context.findActivity()?.window
+                        if (shouldKeepScreenOn) {
+                            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            view.keepScreenOn = true
+                        } else {
+                            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             view.keepScreenOn = false
+                        }
+                        onDispose {
+                            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            view.keepScreenOn = false
+                        }
+                    }
+
+                    LaunchedEffect(mpvView) {
+                        if (mpvView != null && !isDisposing) {
+                            runCatching {
+                                MPVLib.setPropertyString("prefetch-playlist", "yes")
+                                MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+                                MPVLib.setPropertyString("demuxer-readahead-secs", "20")
+                                MPVLib.setPropertyString("audio-stream-silence", "yes")
+                                MPVLib.setPropertyString("cache-pause", "no")
+                                MPVLib.setPropertyString("cache-pause-initial", "no")
+                                MPVLib.setPropertyString("framedrop", "no")
+                                MPVLib.setPropertyString("hr-seek", "yes")
+                            }
                         }
                     }
 
@@ -444,7 +635,20 @@ data class ShortsScreen(
                     val targetPage = pagerState.currentPage
                     val currentVideo = displayedShorts.getOrNull(targetPage)
                     val currentVideoPath = currentVideo?.path
-                    LaunchedEffect(targetPage, mpvView, currentVideoPath, activeTab, lastHandledTab) {
+
+                    LaunchedEffect(currentVideoPath, isTopScreen, isLifecycleResumed, blockedOnly) {
+                        if (!blockedOnly && currentVideoPath != null && isTopScreen && isLifecycleResumed) {
+                            delay(1500)
+                            if (!watchedPaths.contains(currentVideoPath)) {
+                                val updated = watchedPaths + currentVideoPath
+                                watchedPaths = updated
+                                sessionAllowedPaths = sessionAllowedPaths + currentVideoPath
+                                ShortsExtrasStore.saveWatched(context, updated)
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(targetPage, mpvView, currentVideoPath, activeTab, lastHandledTab, selectedCollection) {
                         if (lastHandledTab != activeTab) return@LaunchedEffect
                         if (mpvView != null && !isDisposing) {
                             zoomState.reset()
@@ -452,15 +656,10 @@ data class ShortsScreen(
                                 currentPlaybackProgressState.floatValue = 0f
                                 isManuallyPaused = false
                                 currentPlaybackPaused = false
-                                runCatching {
-                                    MPVLib.setPropertyBoolean("mute", false)
-                                    MPVLib.setPropertyBoolean("audio-pitch-correction", true)
-                                    MPVLib.setPropertyDouble("speed", 1.0)
-                                    MPVLib.command("loadfile", currentVideo.path)
-                                    MPVLib.setPropertyBoolean("pause", false)
-                                }
+                                runCatching { MPVLib.command("loadfile", currentVideo.path) }
+                                runCatching { MPVLib.setPropertyBoolean("pause", false) }
                                 viewModel.syncPlaybackSpeed()
-                                if (!blockedOnly && hasRestoredInitialPage) {
+                                if (!blockedOnly && selectedCollection == null && hasRestoredInitialPage) {
                                     viewModel.savePageForTab(activeTab, targetPage)
                                 }
                                 viewModel.onShortSettled(currentVideo)
@@ -477,16 +676,32 @@ data class ShortsScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = when (activeTab) {
-                                    ShortsTab.LIKES -> "No liked shorts yet"
-                                    ShortsTab.FAVORITES -> "No favorite shorts yet"
-                                    ShortsTab.FOR_YOU -> stringResource(R.string.shorts_no_vertical_videos_found)
-                                },
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 16.sp,
-                                style = textWithStroke
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = when {
+                                        unwatchedOnly && !blockedOnly -> "All shorts watched"
+                                        selectedCollection != null -> "No shorts in \"$selectedCollection\""
+                                        activeTab == ShortsTab.LIKES -> "No liked shorts yet"
+                                        activeTab == ShortsTab.FAVORITES -> "No favorite shorts yet"
+                                        else -> stringResource(R.string.shorts_no_vertical_videos_found)
+                                    },
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    fontSize = 16.sp,
+                                    style = textWithStroke
+                                )
+                                if (unwatchedOnly && !blockedOnly && watchedPaths.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    TextButton(
+                                        onClick = {
+                                            watchedPaths = emptySet()
+                                            sessionAllowedPaths = emptySet()
+                                            ShortsExtrasStore.saveWatched(context, emptySet())
+                                        }
+                                    ) {
+                                        Text("Reset watched history", color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
                         }
                     } else {
                         ShortsPager(
@@ -500,28 +715,46 @@ data class ShortsScreen(
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
                             playbackProgressProvider = { currentPlaybackProgressState.floatValue },
-                            playbackPaused = isPlaybackPaused,
+                            onSeekCommit = { frac ->
+                                currentPlaybackProgressState.floatValue = frac
+                            },
+                            playbackPaused = currentPlaybackPaused,
                             isFreeModeEnabled = isFreeModeEnabled,
+                            unwatchedOnly = unwatchedOnly,
+                            watchedCount = watchedPaths.size,
+                            collections = collections,
                             zoomState = zoomState,
                             onFreeModeToggle = { isFreeModeEnabled = !isFreeModeEnabled },
+                            onSetFreeMode = { enabled -> isFreeModeEnabled = enabled },
+                            onToggleUnwatchedOnly = {
+                                val next = !unwatchedOnly
+                                unwatchedOnly = next
+                                sessionAllowedPaths = emptySet()
+                                ShortsExtrasStore.saveUnwatchedOnly(context, next)
+                                coroutineScope.launch {
+                                    playingPageIndex = 0
+                                    pagerState.scrollToPage(0)
+                                }
+                            },
+                            onResetWatchedHistory = {
+                                watchedPaths = emptySet()
+                                sessionAllowedPaths = emptySet()
+                                ShortsExtrasStore.saveWatched(context, emptySet())
+                            },
+                            onUpdateCollections = { updated ->
+                                collections = updated
+                                if (selectedCollection != null && !updated.containsKey(selectedCollection)) {
+                                    selectedCollection = null
+                                }
+                                ShortsExtrasStore.saveCollections(context, updated)
+                            },
+                            onOpenSearch = { showSearchDialog = true },
                             onTogglePause = {
                                 if (!isDisposing) {
-                                    val nextPause = !isPlaybackPaused
+                                    val nextPause = !(currentPlaybackPaused || isManuallyPaused)
                                     isManuallyPaused = nextPause
-                                    runCatching {
-                                        if (nextPause) {
-                                            MPVLib.setPropertyBoolean("mute", true)
-                                            MPVLib.setPropertyBoolean("audio-pitch-correction", false)
-                                            MPVLib.setPropertyDouble("speed", 0.01)
-                                        } else {
-                                            MPVLib.setPropertyDouble("speed", 1.0)
-                                            MPVLib.setPropertyBoolean("audio-pitch-correction", true)
-                                            MPVLib.setPropertyBoolean("mute", false)
-                                            if (currentPlaybackPaused) {
-                                                MPVLib.setPropertyBoolean("pause", false)
-                                            }
-                                        }
-                                    }
+                                    currentPlaybackPaused = nextPause
+                                    runCatching { MPVLib.setPropertyBoolean("pause", nextPause) }
                                 }
                             },
                             viewModel = viewModel,
@@ -543,6 +776,7 @@ data class ShortsScreen(
                             onReshuffle = {
                                 coroutineScope.launch {
                                     playingPageIndex = 0
+                                    sessionAllowedPaths = emptySet()
                                     viewModel.loadShorts(forceRefresh = true)
                                     pagerState.scrollToPage(0)
                                 }
@@ -564,20 +798,47 @@ data class ShortsScreen(
                     if (!blockedOnly && (!isFreeModeEnabled || isPlaybackPaused || displayedShorts.isEmpty())) {
                         ShortsTabBar(
                             activeTab = activeTab,
+                            selectedCollection = selectedCollection,
+                            collectionNames = collections.keys.toList(),
                             onSelectTab = { newTab ->
-                                if (newTab != activeTab) {
-                                    if (displayedShorts.isNotEmpty()) {
+                                if (selectedCollection != null || newTab != activeTab) {
+                                    if (selectedCollection == null && displayedShorts.isNotEmpty()) {
                                         viewModel.savePageForTab(
                                             activeTab,
                                             pagerState.currentPage.coerceIn(0, (displayedShorts.size - 1).coerceAtLeast(0))
                                         )
                                     }
-                                    viewModel.selectTab(newTab)
+                                    selectedCollection = null
+                                    sessionAllowedPaths = emptySet()
+                                    if (newTab != activeTab) {
+                                        viewModel.selectTab(newTab)
+                                    } else {
+                                        coroutineScope.launch {
+                                            playingPageIndex = 0
+                                            pagerState.scrollToPage(0)
+                                        }
+                                    }
+                                }
+                            },
+                            onSelectCollection = { name ->
+                                if (selectedCollection != name) {
+                                    if (selectedCollection == null && displayedShorts.isNotEmpty()) {
+                                        viewModel.savePageForTab(
+                                            activeTab,
+                                            pagerState.currentPage.coerceIn(0, (displayedShorts.size - 1).coerceAtLeast(0))
+                                        )
+                                    }
+                                    selectedCollection = name
+                                    sessionAllowedPaths = emptySet()
+                                    coroutineScope.launch {
+                                        playingPageIndex = 0
+                                        pagerState.scrollToPage(0)
+                                    }
                                 }
                             },
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = statusBarHeight + 12.dp)
+                                .padding(top = statusBarHeight + 12.dp, start = 16.dp, end = 16.dp)
                         )
                     }
 
@@ -588,6 +849,33 @@ data class ShortsScreen(
                             .background(Color.Black)
                             .align(Alignment.BottomCenter)
                     )
+
+                    if (showSearchDialog) {
+                        ShortsSearchDialog(
+                            shorts = shorts,
+                            onDismiss = { showSearchDialog = false },
+                            onSelectVideo = { picked ->
+                                showSearchDialog = false
+                                val inCurrentIdx = displayedShorts.indexOfFirst { it.path == picked.path }
+                                if (inCurrentIdx != -1) {
+                                    coroutineScope.launch {
+                                        zoomState.reset()
+                                        playingPageIndex = inCurrentIdx
+                                        pagerState.scrollToPage(inCurrentIdx)
+                                    }
+                                } else {
+                                    if (unwatchedOnly && watchedPaths.contains(picked.path)) {
+                                        sessionAllowedPaths = sessionAllowedPaths + picked.path
+                                    }
+                                    selectedCollection = null
+                                    if (activeTab != ShortsTab.FOR_YOU) {
+                                        viewModel.selectTab(ShortsTab.FOR_YOU)
+                                    }
+                                    pendingJumpPath = picked.path
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -616,7 +904,10 @@ private val textWithStroke = TextStyle(
 @Composable
 private fun ShortsTabBar(
     activeTab: ShortsTab,
+    selectedCollection: String?,
+    collectionNames: List<String>,
     onSelectTab: (ShortsTab) -> Unit,
+    onSelectCollection: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf(
@@ -629,12 +920,13 @@ private fun ShortsTabBar(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color.Black.copy(alpha = 0.45f))
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { (tab, label) ->
-            val isSelected = tab == activeTab
+            val isSelected = selectedCollection == null && tab == activeTab
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -652,7 +944,228 @@ private fun ShortsTabBar(
                 )
             }
         }
+        collectionNames.forEach { name ->
+            val isSelected = selectedCollection == name
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (isSelected) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                    .clickable { onSelectCollection(name) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = name,
+                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.65f),
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    style = if (isSelected) textWithStroke else TextStyle.Default
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun ShortsSearchDialog(
+    shorts: List<Video>,
+    onDismiss: () -> Unit,
+    onSelectVideo: (Video) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(shorts, query) {
+        if (query.isBlank()) {
+            shorts.take(30)
+        } else {
+            val q = query.trim()
+            shorts.filter { it.displayName.contains(q, ignoreCase = true) }.take(50)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Search Shorts") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search by name...") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = null)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "No matching shorts",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(filtered, key = { it.path }) { item ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSelectVideo(item) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = item.displayName,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitle = listOfNotNull(
+                                    item.resolution.takeIf { it.isNotEmpty() && it != "0x0" },
+                                    item.sizeFormatted.takeIf { it.isNotEmpty() }
+                                ).joinToString(" • ")
+                                if (subtitle.isNotEmpty()) {
+                                    Text(
+                                        text = subtitle,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    )
+}
+
+@Composable
+private fun CollectionsDialog(
+    videoPath: String,
+    collections: Map<String, Set<String>>,
+    onUpdateCollections: (Map<String, Set<String>>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Collections") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        placeholder = { Text("New collection...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = {
+                            val trimmed = newName.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val updated = collections.toMutableMap()
+                                val existing = updated[trimmed].orEmpty()
+                                updated[trimmed] = existing + videoPath
+                                onUpdateCollections(updated)
+                                newName = ""
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Create")
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                if (collections.isEmpty()) {
+                    Text(
+                        text = "No collections yet",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                        items(collections.keys.toList(), key = { it }) { name ->
+                            val itemsSet = collections[name].orEmpty()
+                            val checked = itemsSet.contains(videoPath)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val updated = collections.toMutableMap()
+                                        updated[name] = if (checked) itemsSet - videoPath else itemsSet + videoPath
+                                        onUpdateCollections(updated)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        val updated = collections.toMutableMap()
+                                        updated[name] = if (isChecked) itemsSet + videoPath else itemsSet - videoPath
+                                        onUpdateCollections(updated)
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${itemsSet.size} videos",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val updated = collections.toMutableMap()
+                                        updated.remove(name)
+                                        onUpdateCollections(updated)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete collection",
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    )
 }
 
 @Composable
@@ -839,10 +1352,19 @@ private fun ShortsPager(
     currentSpeed: Double,
     playingPageIndex: Int,
     playbackProgressProvider: () -> Float,
+    onSeekCommit: (Float) -> Unit,
     playbackPaused: Boolean,
     isFreeModeEnabled: Boolean,
+    unwatchedOnly: Boolean,
+    watchedCount: Int,
+    collections: Map<String, Set<String>>,
     zoomState: ShortsZoomState,
     onFreeModeToggle: () -> Unit,
+    onSetFreeMode: (Boolean) -> Unit,
+    onToggleUnwatchedOnly: () -> Unit,
+    onResetWatchedHistory: () -> Unit,
+    onUpdateCollections: (Map<String, Set<String>>) -> Unit,
+    onOpenSearch: () -> Unit,
     onTogglePause: () -> Unit,
     viewModel: ShortsViewModel,
     onBack: () -> Unit,
@@ -874,10 +1396,19 @@ private fun ShortsPager(
                 isBlocked = blockedPaths.contains(video.path),
                 currentSpeed = currentSpeed,
                 playbackProgressProvider = playbackProgressProvider,
+                onSeekCommit = onSeekCommit,
                 playbackPaused = playbackPaused,
                 isFreeModeEnabled = isFreeModeEnabled,
+                unwatchedOnly = unwatchedOnly,
+                watchedCount = watchedCount,
+                collections = collections,
                 zoomState = zoomState,
                 onFreeModeToggle = onFreeModeToggle,
+                onSetFreeMode = onSetFreeMode,
+                onToggleUnwatchedOnly = onToggleUnwatchedOnly,
+                onResetWatchedHistory = onResetWatchedHistory,
+                onUpdateCollections = onUpdateCollections,
+                onOpenSearch = onOpenSearch,
                 onTogglePause = onTogglePause,
                 viewModel = viewModel,
                 onBack = onBack,
@@ -909,10 +1440,19 @@ private fun ShortPageItem(
     isBlocked: Boolean,
     currentSpeed: Double,
     playbackProgressProvider: () -> Float,
+    onSeekCommit: (Float) -> Unit,
     playbackPaused: Boolean,
     isFreeModeEnabled: Boolean,
+    unwatchedOnly: Boolean,
+    watchedCount: Int,
+    collections: Map<String, Set<String>>,
     zoomState: ShortsZoomState,
     onFreeModeToggle: () -> Unit,
+    onSetFreeMode: (Boolean) -> Unit,
+    onToggleUnwatchedOnly: () -> Unit,
+    onResetWatchedHistory: () -> Unit,
+    onUpdateCollections: (Map<String, Set<String>>) -> Unit,
+    onOpenSearch: () -> Unit,
     onTogglePause: () -> Unit,
     viewModel: ShortsViewModel,
     onBack: () -> Unit,
@@ -924,9 +1464,18 @@ private fun ShortPageItem(
     val coroutineScope = rememberCoroutineScope()
     val isPaused = isPlaying && playbackPaused
     var thumbnail by remember(video.path) { mutableStateOf<Bitmap?>(null) }
+    var extractedAccent by remember(video.path) { mutableStateOf<Color?>(null) }
     var showInfo by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    var showCollectionsDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+
+    val defaultAccent = MaterialTheme.colorScheme.primary
+    val accentColor by animateColorAsState(
+        targetValue = extractedAccent ?: defaultAccent,
+        animationSpec = tween(350),
+        label = "dynamic_accent"
+    )
 
     val playerPreferences = koinInject<PlayerPreferences>()
     val playerTutorialManager = koinInject<PlayerTutorialManager>()
@@ -946,6 +1495,8 @@ private fun ShortPageItem(
     val currentIsLoved by rememberUpdatedState(isLoved)
     val currentOnTogglePause by rememberUpdatedState(onTogglePause)
     val currentOnLove by rememberUpdatedState(onLove)
+    val currentOnSetFreeMode by rememberUpdatedState(onSetFreeMode)
+    val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val currentProgressProvider by rememberUpdatedState(playbackProgressProvider)
 
     LaunchedEffect(video.path, isCurrent) {
@@ -959,6 +1510,7 @@ private fun ShortPageItem(
         if (isPaused && isPlaying && (isSpeedLockedState || isLongPressSpeedActive)) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
+            runCatching { MPVLib.setPropertyFloat("speed", 1.0f) }
         }
     }
 
@@ -977,6 +1529,13 @@ private fun ShortPageItem(
         thumbnail = viewModel.getThumbnail(video)
     }
 
+    LaunchedEffect(thumbnail) {
+        val bmp = thumbnail
+        if (bmp != null) {
+            extractedAccent = extractAccentColor(bmp)
+        }
+    }
+
     LaunchedEffect(isCurrent, nextVideo?.path) {
         if (isCurrent && nextVideo != null) {
             viewModel.getThumbnail(nextVideo)
@@ -984,8 +1543,9 @@ private fun ShortPageItem(
     }
 
     val progressBarHeight by animateDpAsState(
-        targetValue = if (isSeeking) 12.dp else 4.dp,
-        animationSpec = tween(300)
+        targetValue = if (isSeeking) 10.dp else 4.dp,
+        animationSpec = tween(200),
+        label = "progress_bar_height"
     )
 
     BoxWithConstraints(
@@ -1052,6 +1612,46 @@ private fun ShortPageItem(
                     }
                 }
             }
+            // 0b. Swipe-left for Clean Mode, Swipe-right to restore UI
+            .pointerInput(Unit) {
+                val swipeThresholdPx = 48.dp.toPx()
+                val touchSlop = viewConfiguration.touchSlop
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (!currentIsCurrent || !currentIsPlaying || zoomState.isZoomed) continue
+                        val startPos = down.position
+                        val pointerId = down.id
+                        var aborted = false
+                        var triggered = false
+
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1 || zoomState.isZoomed || isSeeking) {
+                                aborted = true
+                            }
+                            val pointer = event.changes.firstOrNull { it.id == pointerId }
+                            if (pointer != null && !aborted && !triggered) {
+                                if (pointer.isConsumed) {
+                                    aborted = true
+                                } else if (pointer.pressed) {
+                                    val dx = pointer.position.x - startPos.x
+                                    val dy = pointer.position.y - startPos.y
+                                    if (abs(dy) > touchSlop * 2f && abs(dy) > abs(dx)) {
+                                        aborted = true
+                                    } else if (abs(dx) > swipeThresholdPx && abs(dx) > abs(dy) * 1.6f) {
+                                        triggered = true
+                                        currentOnSetFreeMode(dx < 0f)
+                                        pointer.consume()
+                                    }
+                                }
+                            } else if (triggered && pointer != null) {
+                                pointer.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+            }
             // 1. Taps (pause/resume) and Double Taps (reset zoom OR like/confetti)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -1091,7 +1691,7 @@ private fun ShortPageItem(
             .pointerInput(holdForMultipleSpeed, isSpeedLockedState) {
                 awaitPointerEventScope {
                     while (true) {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = true)
                         val startX = down.position.x
                         val screenWidth = size.width.toFloat()
                         val isLeftOrRight = startX < screenWidth * 0.35f || startX > screenWidth * 0.65f
@@ -1121,12 +1721,13 @@ private fun ShortPageItem(
                                 }
                                 val pointer = event.changes.firstOrNull { it.id == pointerId }
                                 if (pointer != null) {
-                                    if (!pointer.pressed) {
+                                    if (!pointer.pressed || pointer.isConsumed) {
                                         job.cancel()
                                         if (longPressTriggered) {
                                             isLongPressSpeedActive = false
                                             val targetSpeed = if (isSpeedLockedState) holdForMultipleSpeed else 1.0f
                                             runCatching { MPVLib.setPropertyFloat("speed", targetSpeed) }
+                                            longPressTriggered = false
                                         }
                                     }
                                 }
@@ -1149,10 +1750,11 @@ private fun ShortPageItem(
                     },
                     onDragEnd = {
                         if (isSeeking) {
-                            val duration = runCatching { MPVLib.getPropertyInt("duration") }.getOrNull() ?: 0
-                            if (duration > 0) {
-                                val newPos = (seekProgress * duration).toInt()
-                                runCatching { MPVLib.setPropertyInt("time-pos", newPos) }
+                            val duration = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+                            if (duration > 0.0) {
+                                val newPos = seekProgress * duration
+                                runCatching { MPVLib.setPropertyDouble("time-pos", newPos) }
+                                currentOnSeekCommit(seekProgress)
                             }
                             isSeeking = false
                         }
@@ -1257,7 +1859,7 @@ private fun ShortPageItem(
                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))
                         )
                     )
-                    .padding(start = 16.dp, end = 96.dp, bottom = 48.dp)
+                    .padding(start = 16.dp, end = 96.dp, bottom = 36.dp)
             ) {
                 Text(
                     text = video.displayName,
@@ -1279,17 +1881,59 @@ private fun ShortPageItem(
                         MetadataChip(text = video.sizeFormatted)
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
-                LinearProgressIndicator(
-                    progress = {
-                        if (isSeeking) seekProgress
-                        else if (isPlaying) playbackProgressProvider()
-                        else 0f
-                    },
-                    modifier = Modifier.fillMaxWidth().height(progressBarHeight).clip(RoundedCornerShape(50)),
-                    color = if (isSeeking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                    trackColor = Color.White.copy(alpha = 0.25f)
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                // Direct draggable scrub bar with generous 28.dp touch area
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .pointerInput(video.path) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val down = awaitFirstDown(requireUnconsumed = true)
+                                    if (!currentIsCurrent || !currentIsPlaying) continue
+                                    down.consume()
+                                    val width = size.width.toFloat().coerceAtLeast(1f)
+                                    isSeeking = true
+                                    seekProgress = (down.position.x / width).coerceIn(0f, 1f)
+
+                                    val pointerId = down.id
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pointer = event.changes.firstOrNull { it.id == pointerId }
+                                        if (pointer != null) {
+                                            pointer.consume()
+                                            if (pointer.pressed) {
+                                                seekProgress = (pointer.position.x / width).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+
+                                    val duration = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+                                    if (duration > 0.0) {
+                                        runCatching { MPVLib.setPropertyDouble("time-pos", seekProgress * duration) }
+                                        currentOnSeekCommit(seekProgress)
+                                    }
+                                    isSeeking = false
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    LinearProgressIndicator(
+                        progress = {
+                            if (isSeeking) seekProgress
+                            else if (isPlaying) playbackProgressProvider()
+                            else 0f
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(progressBarHeight)
+                            .clip(RoundedCornerShape(50)),
+                        color = if (isSeeking) accentColor else accentColor.copy(alpha = 0.85f),
+                        trackColor = Color.White.copy(alpha = 0.25f)
+                    )
+                }
             }
 
             ActionColumn(
@@ -1300,6 +1944,7 @@ private fun ShortPageItem(
                 isFavorite = isFavorite,
                 isBlocked = isBlocked,
                 isFreeModeEnabled = isFreeModeEnabled,
+                accentColor = accentColor,
                 onLove = onLove,
                 onFavorite = onFavorite,
                 onBlock = onBlock,
@@ -1317,14 +1962,25 @@ private fun ShortPageItem(
                     .background(Color.Black.copy(alpha = 0.3f)),
                 contentAlignment = Alignment.Center
             ) {
-                val duration = runCatching { MPVLib.getPropertyInt("duration") }.getOrNull() ?: 0
-                val currentSeekTime = (seekProgress * duration).toInt()
-                Text(
-                    text = xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(currentSeekTime.toLong() * 1000),
-                    color = Color.White,
-                    fontSize = 48.sp,
-                    style = textWithStroke
-                )
+                val durationSec = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+                val currentSeekMs = (seekProgress * durationSec * 1000.0).toLong()
+                val totalMs = (durationSec * 1000.0).toLong()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(currentSeekMs),
+                        color = Color.White,
+                        fontSize = 44.sp,
+                        style = textWithStroke
+                    )
+                    if (totalMs > 0L) {
+                        Text(
+                            text = "/ ${xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(totalMs)}",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 18.sp,
+                            style = textWithStroke
+                        )
+                    }
+                }
             }
         }
 
@@ -1349,6 +2005,15 @@ private fun ShortPageItem(
             )
         }
 
+        if (showCollectionsDialog) {
+            CollectionsDialog(
+                videoPath = video.path,
+                collections = collections,
+                onUpdateCollections = onUpdateCollections,
+                onDismiss = { showCollectionsDialog = false }
+            )
+        }
+
         if (showMore) {
             val isAutoSwipeEnabled by viewModel.autoSwipe.collectAsState()
             val context = LocalContext.current
@@ -1356,18 +2021,28 @@ private fun ShortPageItem(
                 onDismiss = { showMore = false },
                 isAutoSwipeEnabled = isAutoSwipeEnabled,
                 onToggleAutoSwipe = { viewModel.toggleAutoSwipe() },
+                isUnwatchedOnly = unwatchedOnly,
+                watchedCount = watchedCount,
+                onToggleUnwatchedOnly = onToggleUnwatchedOnly,
+                onResetWatchedHistory = onResetWatchedHistory,
                 isSpeedLocked = isSpeedLockedState,
                 onToggleSpeedLock = { locked ->
                     isSpeedLockedState = locked
-                    if (!isPaused) {
-                        runCatching {
-                            if (locked) {
-                                MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
-                            } else {
-                                MPVLib.setPropertyFloat("speed", 1.0f)
-                            }
+                    runCatching {
+                        if (locked) {
+                            MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
+                        } else {
+                            MPVLib.setPropertyFloat("speed", 1.0f)
                         }
                     }
+                },
+                onSearch = {
+                    showMore = false
+                    onOpenSearch()
+                },
+                onCollections = {
+                    showMore = false
+                    showCollectionsDialog = true
                 },
                 onShare = {
                     showMore = false
@@ -1414,9 +2089,6 @@ private fun ShortPageItem(
                             }
 
                             runCatching {
-                                MPVLib.setPropertyBoolean("mute", false)
-                                MPVLib.setPropertyBoolean("audio-pitch-correction", true)
-                                MPVLib.setPropertyDouble("speed", 1.0)
                                 if (nextVideo != null) {
                                     MPVLib.command("loadfile", nextVideo.path)
                                 } else {
@@ -1493,8 +2165,14 @@ private fun MoreActionsSheet(
     onDismiss: () -> Unit,
     isAutoSwipeEnabled: Boolean,
     onToggleAutoSwipe: () -> Unit,
+    isUnwatchedOnly: Boolean,
+    watchedCount: Int,
+    onToggleUnwatchedOnly: () -> Unit,
+    onResetWatchedHistory: () -> Unit,
     isSpeedLocked: Boolean,
     onToggleSpeedLock: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    onCollections: () -> Unit,
     onShare: () -> Unit,
     onShowBlocked: () -> Unit,
     onShowInfo: () -> Unit,
@@ -1520,6 +2198,48 @@ private fun MoreActionsSheet(
         }
     ) {
         Column(modifier = Modifier.padding(bottom = 32.dp)) {
+            ListItem(
+                headlineContent = { Text("Search shorts") },
+                leadingContent = { Icon(Icons.Default.Search, contentDescription = null) },
+                modifier = Modifier.clickable { onSearch() },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+            )
+
+            ListItem(
+                headlineContent = { Text("Collections") },
+                supportingContent = { Text("Add to or manage custom collections") },
+                leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
+                modifier = Modifier.clickable { onCollections() },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+            )
+
+            ListItem(
+                headlineContent = { Text("Unwatched only") },
+                supportingContent = {
+                    Text(
+                        if (watchedCount > 0) "$watchedCount watched • Hold to reset history"
+                        else "Hide shorts you've already watched"
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = isUnwatchedOnly,
+                        onCheckedChange = { onToggleUnwatchedOnly() },
+                        modifier = Modifier.scale(0.8f)
+                    )
+                },
+                modifier = Modifier.combinedClickable(
+                    onClick = { onToggleUnwatchedOnly() },
+                    onLongClick = {
+                        if (watchedCount > 0) {
+                            onResetWatchedHistory()
+                        }
+                    }
+                ),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+            )
+
             ListItem(
                 headlineContent = { Text(stringResource(R.string.auto_swipe_to_next_short)) },
                 supportingContent = { Text(stringResource(R.string.auto_swipe_to_next_short_desc)) },
@@ -1650,6 +2370,7 @@ private fun ActionColumn(
     isFavorite: Boolean,
     isBlocked: Boolean,
     isFreeModeEnabled: Boolean,
+    accentColor: Color,
     onLove: () -> Unit,
     onFavorite: () -> Unit,
     onBlock: () -> Unit,
@@ -1706,7 +2427,7 @@ private fun ActionColumn(
         ActionButton(
             icon = if (isFreeModeEnabled) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
             label = stringResource(R.string.shorts_action_free),
-            iconColor = if (isFreeModeEnabled) MaterialTheme.colorScheme.primary else Color.White,
+            iconColor = if (isFreeModeEnabled) accentColor else Color.White,
             onClick = onFreeModeToggle
         )
 
