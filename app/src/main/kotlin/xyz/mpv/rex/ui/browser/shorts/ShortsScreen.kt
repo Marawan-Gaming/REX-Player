@@ -224,9 +224,6 @@ data class ShortsScreen(
             } else {
                 var mpvView by remember { mutableStateOf<MPVView?>(null) }
                 var isPlayerReady by remember { mutableStateOf(false) }
-                // Latch: becomes true the first time the player reports ready and stays
-                // true (except for empty-list states). Prevents surface hide / thumbnail
-                // re-flash on swipes.
                 var playerEverReady by remember { mutableStateOf(false) }
                 var playingPageIndex by remember { mutableIntStateOf(0) }
 
@@ -244,9 +241,11 @@ data class ShortsScreen(
                     panX = newPanX
                     panY = newPanY
                     if (mpvView != null) {
-                        MPVLib.setPropertyDouble("video-zoom", log2(scale.toDouble()))
-                        MPVLib.setPropertyDouble("video-pan-x", newPanX.toDouble())
-                        MPVLib.setPropertyDouble("video-pan-y", newPanY.toDouble())
+                        runCatching {
+                            MPVLib.setPropertyDouble("video-zoom", log2(scale.toDouble()))
+                            MPVLib.setPropertyDouble("video-pan-x", newPanX.toDouble())
+                            MPVLib.setPropertyDouble("video-pan-y", newPanY.toDouble())
+                        }
                     }
                 }
 
@@ -283,16 +282,23 @@ data class ShortsScreen(
 
                 DisposableEffect(Unit) {
                     onDispose {
-                        if (mpvView != null) {
-                            MPVLib.setPropertyDouble("video-zoom", 0.0)
-                            MPVLib.setPropertyDouble("video-pan-x", 0.0)
-                            MPVLib.setPropertyDouble("video-pan-y", 0.0)
+                        // Guard against MPV already being destroyed during teardown — calling
+                        // MPVLib on a dead context aborts the process (SIGABRT). runCatching
+                        // won't catch native aborts but prevents Kotlin-level errors here.
+                        runCatching {
+                            if (mpvView != null) {
+                                MPVLib.setPropertyDouble("video-zoom", 0.0)
+                                MPVLib.setPropertyDouble("video-pan-x", 0.0)
+                                MPVLib.setPropertyDouble("video-pan-y", 0.0)
+                            }
                         }
-                        if (!blockedOnly && currentDisplayedShorts.isNotEmpty()) {
-                            viewModel.savePageForTab(
-                                currentActiveTab,
-                                pagerState.currentPage.coerceIn(0, (currentDisplayedShorts.size - 1).coerceAtLeast(0))
-                            )
+                        runCatching {
+                            if (!blockedOnly && currentDisplayedShorts.isNotEmpty() && pagerState.pageCount > 0) {
+                                viewModel.savePageForTab(
+                                    currentActiveTab,
+                                    pagerState.currentPage.coerceIn(0, (currentDisplayedShorts.size - 1).coerceAtLeast(0))
+                                )
+                            }
                         }
                     }
                 }
@@ -322,7 +328,7 @@ data class ShortsScreen(
                         } else {
                             isPlayerReady = false
                             playerEverReady = false
-                            MPVLib.setPropertyBoolean("pause", true)
+                            runCatching { MPVLib.setPropertyBoolean("pause", true) }
                         }
                         lastHandledTab = activeTab
                     }
@@ -384,12 +390,14 @@ data class ShortsScreen(
 
                     val isTopScreen = backstack.lastOrNull() == MainScreen || backstack.lastOrNull() == this@ShortsScreen
                     LaunchedEffect(isTopScreen) {
-                        if (isTopScreen) {
-                            if (!isManuallyPaused && displayedShorts.isNotEmpty() && pagerState.currentPage < displayedShorts.size) {
-                                MPVLib.setPropertyBoolean("pause", false)
+                        runCatching {
+                            if (isTopScreen) {
+                                if (!isManuallyPaused && displayedShorts.isNotEmpty() && pagerState.currentPage < displayedShorts.size) {
+                                    MPVLib.setPropertyBoolean("pause", false)
+                                }
+                            } else {
+                                MPVLib.setPropertyBoolean("pause", true)
                             }
-                        } else {
-                            MPVLib.setPropertyBoolean("pause", true)
                         }
                     }
 
@@ -398,13 +406,13 @@ data class ShortsScreen(
                             when (event) {
                                 Lifecycle.Event.ON_PAUSE -> {
                                     isLifecycleResumed = false
-                                    MPVLib.setPropertyBoolean("pause", true)
+                                    runCatching { MPVLib.setPropertyBoolean("pause", true) }
                                 }
                                 Lifecycle.Event.ON_RESUME -> {
                                     isLifecycleResumed = true
                                     val isTop = backstack.lastOrNull() == MainScreen || backstack.lastOrNull() == this@ShortsScreen
                                     if (currentDisplayedShorts.isNotEmpty() && pagerState.currentPage < currentDisplayedShorts.size && !currentIsManuallyPaused && isTop) {
-                                        MPVLib.setPropertyBoolean("pause", false)
+                                        runCatching { MPVLib.setPropertyBoolean("pause", false) }
                                     }
                                 }
                                 else -> {}
@@ -466,11 +474,8 @@ data class ShortsScreen(
                         if (mpvView != null) {
                             resetZoomPan()
                             if (currentVideo != null) {
-                                MPVLib.command("loadfile", currentVideo.path)
-                                MPVLib.setPropertyBoolean("pause", false)
-                                // Safety net: if previous video was soft-paused (speed=0),
-                                // ensure new video starts at the user's preferred speed.
-                                MPVLib.setPropertyDouble("speed", currentSpeed)
+                                runCatching { MPVLib.command("loadfile", currentVideo.path) }
+                                runCatching { MPVLib.setPropertyBoolean("pause", false) }
                                 isManuallyPaused = false
                                 viewModel.syncPlaybackSpeed()
                                 if (!blockedOnly && hasRestoredInitialPage) {
@@ -478,7 +483,7 @@ data class ShortsScreen(
                                 }
                                 viewModel.onShortSettled(currentVideo)
                             } else {
-                                MPVLib.setPropertyBoolean("pause", true)
+                                runCatching { MPVLib.setPropertyBoolean("pause", true) }
                                 isPlayerReady = false
                                 playerEverReady = false
                             }
@@ -513,7 +518,7 @@ data class ShortsScreen(
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
                             playbackProgress = currentPlaybackProgress,
-                            playbackPaused = isPlaybackPaused,
+                            playbackPaused = currentPlaybackPaused,
                             isFreeModeEnabled = isFreeModeEnabled,
                             zoomScale = zoomScale,
                             panX = panX,
@@ -522,19 +527,10 @@ data class ShortsScreen(
                             onResetZoom = { resetZoomPan() },
                             onFreeModeToggle = { isFreeModeEnabled = !isFreeModeEnabled },
                             onTogglePause = {
-                                // Soft pause: use speed=0 instead of the real pause property,
-                                // so the audio device stays open and resume is instant.
-                                val mpvPaused = MPVLib.getPropertyBoolean("pause") ?: false
-                                val softPaused = isManuallyPaused && !mpvPaused
-                                val nextPaused = !(mpvPaused || softPaused)
-                                isManuallyPaused = nextPaused
-                                if (nextPaused) {
-                                    MPVLib.setPropertyDouble("speed", 0.0)
-                                } else {
-                                    MPVLib.setPropertyDouble("speed", currentSpeed)
-                                    // Clear any stale hard-pause left behind by lifecycle/top-screen.
-                                    MPVLib.setPropertyBoolean("pause", false)
-                                }
+                                val currentPause = MPVLib.getPropertyBoolean("pause") ?: false
+                                val nextPause = !currentPause
+                                MPVLib.setPropertyBoolean("pause", nextPause)
+                                isManuallyPaused = nextPause
                             },
                             viewModel = viewModel,
                             onBack = {
@@ -562,7 +558,6 @@ data class ShortsScreen(
                         )
                     }
 
-                    // System status & navigation bar protective overlays (drawn on top of sliding pages)
                     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                     val navigationBarHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -738,7 +733,6 @@ private fun FinishedPageItem(
 
             Spacer(modifier = Modifier.height(36.dp))
 
-            // 1. Restart from Beginning Button
             Button(
                 onClick = onRestart,
                 modifier = Modifier
@@ -770,7 +764,6 @@ private fun FinishedPageItem(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2. Re-shuffle Feed Button
             val reshuffleModifier = if (enableGlass) {
                 Modifier.glassSurface(
                     shape = RoundedCornerShape(16.dp),
@@ -813,7 +806,6 @@ private fun FinishedPageItem(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 3. Go Back Button
             TextButton(
                 onClick = onBack,
                 modifier = Modifier
@@ -991,11 +983,10 @@ private fun ShortPageItem(
         if (isPaused && isPlaying) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
-            // Removed speed reset — would undo soft pause (speed=0).
+            MPVLib.setPropertyFloat("speed", 1.0f)
         }
     }
 
-    // --- Visual Refinements ---
     var heartTapOffset by remember { mutableStateOf(Offset.Zero) }
     var loveButtonCenter by remember { mutableStateOf(Offset.Zero) }
     val heartScale = remember { Animatable(0f) }
@@ -1011,8 +1002,7 @@ private fun ShortPageItem(
         thumbnail = viewModel.getThumbnail(video)
     }
 
-    // Prefetch next video's thumbnail when this page becomes current,
-    // so the next swipe shows the thumbnail instantly.
+    // Preload next video's thumbnail so the swipe shows it instantly.
     LaunchedEffect(isCurrent, nextVideo?.path) {
         if (isCurrent && nextVideo != null) {
             viewModel.getThumbnail(nextVideo)
@@ -1045,7 +1035,6 @@ private fun ShortPageItem(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            // 0. Persistent Pinch-to-Zoom & 1-Finger Pan when zoomed
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1095,7 +1084,6 @@ private fun ShortPageItem(
                     }
                 }
             }
-            // 1. Taps (pause/resume) and Double Taps (reset zoom OR like/confetti)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -1125,13 +1113,11 @@ private fun ShortPageItem(
                                 launch { heartScale.animateTo(2f, tween(400)) }
                                 launch { heartAlpha.animateTo(0f, tween(400)) }
                             }
-                            // Double click only ADDS love, never removes it.
                             if (!currentIsLoved) currentOnLove()
                         }
                     }
                 )
             }
-            // 2. Left/Right long press speed-up (temporary while holding)
             .pointerInput(holdForMultipleSpeed, isSpeedLockedState) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1180,7 +1166,6 @@ private fun ShortPageItem(
                     }
                 }
             }
-            // 3. Center drag seeking
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
@@ -1239,10 +1224,8 @@ private fun ShortPageItem(
             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
         }
 
-        // Confetti Effect - now anchored to loveButtonCenter
         ConfettiBurst(trigger = confettiTrigger.value, center = loveButtonCenter)
 
-        // Premium Heart Animation Overlay (still at tap location for visual feedback)
         if (heartAlpha.value > 0f) {
             Icon(
                 imageVector = Icons.Filled.Favorite,
@@ -1260,7 +1243,6 @@ private fun ShortPageItem(
             )
         }
 
-        // Central Play/Pause Animation Overlay
         if (playPauseTrigger > 0L) {
             val scale = remember { Animatable(0.6f) }
             val alpha = remember { Animatable(0f) }
@@ -1700,7 +1682,6 @@ private fun ActionColumn(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Love Button (Semi-transparent as requested)
         Box(modifier = Modifier.alpha(0.8f)) {
             ActionButton(
                 icon = if (isLoved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -1721,7 +1702,6 @@ private fun ActionColumn(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Favorite Button
         ActionButton(
             icon = if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
             label = if (isFavorite) "Favorited" else "Favorite",
@@ -1740,7 +1720,6 @@ private fun ActionColumn(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Free button (Clean UI Toggle)
         ActionButton(
             icon = if (isFreeModeEnabled) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
             label = stringResource(R.string.shorts_action_free),
@@ -1751,7 +1730,6 @@ private fun ActionColumn(
         if (showBackButton) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Back Button (replaces speed button)
             ActionButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 label = stringResource(R.string.shorts_action_back),
