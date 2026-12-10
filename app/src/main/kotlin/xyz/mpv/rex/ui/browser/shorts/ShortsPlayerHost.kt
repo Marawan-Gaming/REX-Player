@@ -111,6 +111,7 @@ fun ShortsPlayerHost(
 
         mpvView.initialize(context.filesDir.path, context.cacheDir.path)
         runCatching {
+            MPVLib.setPropertyString("ao", "opensles")
             MPVLib.setPropertyString("loop-file", "inf")
             MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
             MPVLib.setPropertyString("demuxer-readahead-secs", "20")
