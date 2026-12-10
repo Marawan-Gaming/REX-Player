@@ -247,7 +247,9 @@ data class ShortsScreen(
                 }
 
                 fun resetZoomPan() {
-                    applyZoomPan(1f, 0f, 0f)
+                    if (zoomScale != 1f || panX != 0f || panY != 0f) {
+                        applyZoomPan(1f, 0f, 0f)
+                    }
                 }
 
                 val initialIndex = remember {
@@ -310,7 +312,6 @@ data class ShortsScreen(
                         if (targetList.isNotEmpty()) {
                             val savedPage = viewModel.getSavedPageForTab(activeTab)
                                 .coerceIn(0, (targetList.size - 1).coerceAtLeast(0))
-                            isPlayerReady = false
                             playingPageIndex = savedPage
                             pagerState.scrollToPage(savedPage)
                             hasRestoredInitialPage = true
@@ -349,8 +350,8 @@ data class ShortsScreen(
                             modifier = Modifier.fillMaxSize(),
                             onReady = { mpvView = it },
                             onPlayerReadyChange = { ready ->
-                                isPlayerReady = ready
                                 if (ready) {
+                                    isPlayerReady = true
                                     playingPageIndex = pagerState.currentPage
                                 }
                             },
@@ -431,6 +432,13 @@ data class ShortsScreen(
                         }
                     }
 
+                    LaunchedEffect(mpvView) {
+                        if (mpvView != null) {
+                            MPVLib.setPropertyString("prefetch-playlist", "yes")
+                            MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+                        }
+                    }
+
                     LaunchedEffect(autoSwipe, mpvView) {
                         if (mpvView != null) {
                             MPVLib.setPropertyString("loop-file", if (autoSwipe) "no" else "inf")
@@ -444,19 +452,8 @@ data class ShortsScreen(
                         if (lastHandledTab != activeTab) return@LaunchedEffect
                         if (mpvView != null) {
                             resetZoomPan()
-                            isPlayerReady = false
                             if (currentVideo != null) {
-                                MPVLib.setPropertyString("prefetch-playlist", "yes")
-                                MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
                                 MPVLib.command("loadfile", currentVideo.path)
-                                if (!autoSwipe) {
-                                    for (offset in 1..5) {
-                                        displayedShorts.getOrNull(targetPage + offset)?.let { upcoming ->
-                                            MPVLib.command("loadfile", upcoming.path, "append")
-                                        }
-                                    }
-                                }
-                                MPVLib.setPropertyString("loop-file", if (autoSwipe) "no" else "inf")
                                 MPVLib.setPropertyBoolean("pause", false)
                                 isManuallyPaused = false
                                 viewModel.syncPlaybackSpeed()
@@ -466,6 +463,7 @@ data class ShortsScreen(
                                 viewModel.onShortSettled(currentVideo)
                             } else {
                                 MPVLib.setPropertyBoolean("pause", true)
+                                isPlayerReady = false
                             }
                         }
                     }
@@ -1003,12 +1001,6 @@ private fun ShortPageItem(
         }
     }
 
-    LaunchedEffect(isPaused) {
-        if (isPlayerReady && isPlaying) {
-            playPauseTrigger = System.currentTimeMillis()
-        }
-    }
-
     val progressBarHeight by animateDpAsState(
         targetValue = if (isSeeking) 12.dp else 4.dp,
         animationSpec = tween(300)
@@ -1076,6 +1068,7 @@ private fun ShortPageItem(
                         val bottomThreshold = screenHeight * 0.9f
                         if (offset.y in topThreshold..bottomThreshold) {
                             if (currentIsCurrent && currentIsPlaying) {
+                                playPauseTrigger = System.currentTimeMillis()
                                 currentOnTogglePause()
                             }
                         }
