@@ -452,8 +452,13 @@ data class ShortsScreen(
                                 currentPlaybackProgressState.floatValue = 0f
                                 isManuallyPaused = false
                                 currentPlaybackPaused = false
-                                runCatching { MPVLib.command("loadfile", currentVideo.path) }
-                                runCatching { MPVLib.setPropertyBoolean("pause", false) }
+                                runCatching {
+                                    MPVLib.setPropertyBoolean("mute", false)
+                                    MPVLib.setPropertyBoolean("audio-pitch-correction", true)
+                                    MPVLib.setPropertyDouble("speed", 1.0)
+                                    MPVLib.command("loadfile", currentVideo.path)
+                                    MPVLib.setPropertyBoolean("pause", false)
+                                }
                                 viewModel.syncPlaybackSpeed()
                                 if (!blockedOnly && hasRestoredInitialPage) {
                                     viewModel.savePageForTab(activeTab, targetPage)
@@ -495,16 +500,28 @@ data class ShortsScreen(
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
                             playbackProgressProvider = { currentPlaybackProgressState.floatValue },
-                            playbackPaused = currentPlaybackPaused,
+                            playbackPaused = isPlaybackPaused,
                             isFreeModeEnabled = isFreeModeEnabled,
                             zoomState = zoomState,
                             onFreeModeToggle = { isFreeModeEnabled = !isFreeModeEnabled },
                             onTogglePause = {
                                 if (!isDisposing) {
-                                    val nextPause = !(currentPlaybackPaused || isManuallyPaused)
+                                    val nextPause = !isPlaybackPaused
                                     isManuallyPaused = nextPause
-                                    currentPlaybackPaused = nextPause
-                                    runCatching { MPVLib.setPropertyBoolean("pause", nextPause) }
+                                    runCatching {
+                                        if (nextPause) {
+                                            MPVLib.setPropertyBoolean("mute", true)
+                                            MPVLib.setPropertyBoolean("audio-pitch-correction", false)
+                                            MPVLib.setPropertyDouble("speed", 0.01)
+                                        } else {
+                                            MPVLib.setPropertyDouble("speed", 1.0)
+                                            MPVLib.setPropertyBoolean("audio-pitch-correction", true)
+                                            MPVLib.setPropertyBoolean("mute", false)
+                                            if (currentPlaybackPaused) {
+                                                MPVLib.setPropertyBoolean("pause", false)
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             viewModel = viewModel,
@@ -942,7 +959,6 @@ private fun ShortPageItem(
         if (isPaused && isPlaying && (isSpeedLockedState || isLongPressSpeedActive)) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
-            runCatching { MPVLib.setPropertyFloat("speed", 1.0f) }
         }
     }
 
@@ -1343,11 +1359,13 @@ private fun ShortPageItem(
                 isSpeedLocked = isSpeedLockedState,
                 onToggleSpeedLock = { locked ->
                     isSpeedLockedState = locked
-                    runCatching {
-                        if (locked) {
-                            MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
-                        } else {
-                            MPVLib.setPropertyFloat("speed", 1.0f)
+                    if (!isPaused) {
+                        runCatching {
+                            if (locked) {
+                                MPVLib.setPropertyFloat("speed", holdForMultipleSpeed)
+                            } else {
+                                MPVLib.setPropertyFloat("speed", 1.0f)
+                            }
                         }
                     }
                 },
@@ -1396,6 +1414,9 @@ private fun ShortPageItem(
                             }
 
                             runCatching {
+                                MPVLib.setPropertyBoolean("mute", false)
+                                MPVLib.setPropertyBoolean("audio-pitch-correction", true)
+                                MPVLib.setPropertyDouble("speed", 1.0)
                                 if (nextVideo != null) {
                                     MPVLib.command("loadfile", nextVideo.path)
                                 } else {
