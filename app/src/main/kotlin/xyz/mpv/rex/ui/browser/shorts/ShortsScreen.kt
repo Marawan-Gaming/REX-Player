@@ -224,10 +224,9 @@ data class ShortsScreen(
             } else {
                 var mpvView by remember { mutableStateOf<MPVView?>(null) }
                 var isPlayerReady by remember { mutableStateOf(false) }
-                // Latched flag: becomes true the first time the player reports ready,
-                // and is only reset when there's genuinely nothing to show (empty list
-                // / end card). Normal swipe never resets it, so the surface stays
-                // visible and the thumbnail never re-flashes during video-to-video swipes.
+                // Latch: becomes true the first time the player reports ready and stays
+                // true (except for empty-list states). Prevents surface hide / thumbnail
+                // re-flash on swipes.
                 var playerEverReady by remember { mutableStateOf(false) }
                 var playingPageIndex by remember { mutableIntStateOf(0) }
 
@@ -344,9 +343,6 @@ data class ShortsScreen(
                             .background(Color.Black)
                             .graphicsLayer {
                                 translationY = -scrollOffset + (playingPageIndex * heightPx)
-                                // Uses the latched playerEverReady instead of live isPlayerReady:
-                                // once we've had a first ready frame, the surface stays visible
-                                // across swipes (no thumbnail flash, no black flash).
                                 alpha = if (
                                     playerEverReady &&
                                     displayedShorts.isNotEmpty() &&
@@ -364,8 +360,6 @@ data class ShortsScreen(
                                     playerEverReady = true
                                     playingPageIndex = pagerState.currentPage
                                 }
-                                // Deliberately ignore ready=false on the swipe path so the
-                                // surface isn't hidden while MPV swaps decoders.
                             },
                             onProgressUpdate = { timePos, duration ->
                                 currentPlaybackProgress = if (duration > 0) {
@@ -448,14 +442,12 @@ data class ShortsScreen(
                         if (mpvView != null) {
                             MPVLib.setPropertyString("prefetch-playlist", "yes")
                             MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
-                            // --- Pause/unpause smoothness (5 lines) ---
-                            // Keep the audio device open while paused (feeds silence) so
-                            // resuming doesn't rebuild the output device.
+                            // Keep audio device open while paused (feeds silence).
                             MPVLib.setPropertyString("audio-stream-silence", "yes")
-                            // Don't enter MPV's internal buffering state on resume.
+                            // Don't enter MPV buffering state on resume.
                             MPVLib.setPropertyString("cache-pause", "no")
                             MPVLib.setPropertyString("cache-pause-initial", "no")
-                            // Pin sample rate so the audio HAL doesn't renegotiate on resume.
+                            // Pin sample rate so Android audio HAL doesn't renegotiate on resume.
                             MPVLib.setPropertyString("audio-samplerate", "48000")
                         }
                     }
@@ -476,6 +468,9 @@ data class ShortsScreen(
                             if (currentVideo != null) {
                                 MPVLib.command("loadfile", currentVideo.path)
                                 MPVLib.setPropertyBoolean("pause", false)
+                                // Safety net: if previous video was soft-paused (speed=0),
+                                // ensure new video starts at the user's preferred speed.
+                                MPVLib.setPropertyDouble("speed", currentSpeed)
                                 isManuallyPaused = false
                                 viewModel.syncPlaybackSpeed()
                                 if (!blockedOnly && hasRestoredInitialPage) {
@@ -514,13 +509,11 @@ data class ShortsScreen(
                             lovedPaths = lovedPaths,
                             favoritePaths = favoritePaths,
                             blockedPaths = blockedPaths,
-                            // Pass the latched flag instead of live isPlayerReady so the
-                            // per-page thumbnail crossfade doesn't re-fire on every swipe.
                             isPlayerReady = playerEverReady,
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
                             playbackProgress = currentPlaybackProgress,
-                            playbackPaused = currentPlaybackPaused,
+                            playbackPaused = isPlaybackPaused,
                             isFreeModeEnabled = isFreeModeEnabled,
                             zoomScale = zoomScale,
                             panX = panX,
@@ -529,10 +522,19 @@ data class ShortsScreen(
                             onResetZoom = { resetZoomPan() },
                             onFreeModeToggle = { isFreeModeEnabled = !isFreeModeEnabled },
                             onTogglePause = {
-                                val currentPause = MPVLib.getPropertyBoolean("pause") ?: false
-                                val nextPause = !currentPause
-                                MPVLib.setPropertyBoolean("pause", nextPause)
-                                isManuallyPaused = nextPause
+                                // Soft pause: use speed=0 instead of the real pause property,
+                                // so the audio device stays open and resume is instant.
+                                val mpvPaused = MPVLib.getPropertyBoolean("pause") ?: false
+                                val softPaused = isManuallyPaused && !mpvPaused
+                                val nextPaused = !(mpvPaused || softPaused)
+                                isManuallyPaused = nextPaused
+                                if (nextPaused) {
+                                    MPVLib.setPropertyDouble("speed", 0.0)
+                                } else {
+                                    MPVLib.setPropertyDouble("speed", currentSpeed)
+                                    // Clear any stale hard-pause left behind by lifecycle/top-screen.
+                                    MPVLib.setPropertyBoolean("pause", false)
+                                }
                             },
                             viewModel = viewModel,
                             onBack = {
@@ -881,6 +883,7 @@ private fun ShortsPager(
             val video = shorts[page]
             ShortPageItem(
                 video = video,
+                nextVideo = shorts.getOrNull(page + 1),
                 blockedOnly = blockedOnly,
                 isCurrent = page == pagerState.currentPage,
                 isSettled = page == pagerState.settledPage,
@@ -919,6 +922,7 @@ private fun ShortsPager(
 @Composable
 private fun ShortPageItem(
     video: Video,
+    nextVideo: Video?,
     blockedOnly: Boolean,
     isCurrent: Boolean,
     isSettled: Boolean,
@@ -987,7 +991,7 @@ private fun ShortPageItem(
         if (isPaused && isPlaying) {
             isSpeedLockedState = false
             isLongPressSpeedActive = false
-            MPVLib.setPropertyFloat("speed", 1.0f)
+            // Removed speed reset — would undo soft pause (speed=0).
         }
     }
 
@@ -1005,6 +1009,14 @@ private fun ShortPageItem(
 
     LaunchedEffect(video.path) {
         thumbnail = viewModel.getThumbnail(video)
+    }
+
+    // Prefetch next video's thumbnail when this page becomes current,
+    // so the next swipe shows the thumbnail instantly.
+    LaunchedEffect(isCurrent, nextVideo?.path) {
+        if (isCurrent && nextVideo != null) {
+            viewModel.getThumbnail(nextVideo)
+        }
     }
 
     LaunchedEffect(playbackProgress, isPlaying, isSeeking) {
