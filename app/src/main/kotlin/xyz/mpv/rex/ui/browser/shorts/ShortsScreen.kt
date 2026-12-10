@@ -427,32 +427,9 @@ data class ShortsScreen(
                         (!isPlaybackPaused || keepScreenOnWhenPaused)
 
                     DisposableEffect(shouldKeepScreenOn) {
-                        val window = view.context.findActivity()?.window
-                        if (shouldKeepScreenOn) {
-                            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            view.keepScreenOn = true
-                        } else {
-                            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            view.keepScreenOn = false
-                        }
+                        view.keepScreenOn = shouldKeepScreenOn
                         onDispose {
-                            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             view.keepScreenOn = false
-                        }
-                    }
-
-                    LaunchedEffect(mpvView) {
-                        if (mpvView != null && !isDisposing) {
-                            runCatching {
-                                MPVLib.setPropertyString("prefetch-playlist", "yes")
-                                MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
-                                MPVLib.setPropertyString("demuxer-readahead-secs", "20")
-                                MPVLib.setPropertyString("audio-stream-silence", "yes")
-                                MPVLib.setPropertyString("cache-pause", "no")
-                                MPVLib.setPropertyString("cache-pause-initial", "no")
-                                MPVLib.setPropertyString("framedrop", "no")
-                                MPVLib.setPropertyString("hr-seek", "yes")
-                            }
                         }
                     }
 
@@ -1027,11 +1004,11 @@ private fun ShortPageItem(
                                 val maxPanX = (size.width * (newZoom - 1f)) / 2f
                                 val maxPanY = (size.height * (newZoom - 1f)) / 2f
                                 val newPanX = if (newZoom > 1.02f) {
-                                    (cRelX * (1f - effectiveZoom) + (zoomState.panX + panChange.x) * effectiveZoom)
+                                    (cRelX * (1f - effectiveZoom) + zoomState.panX * effectiveZoom + panChange.x)
                                         .coerceIn(-maxPanX, maxPanX)
                                 } else 0f
                                 val newPanY = if (newZoom > 1.02f) {
-                                    (cRelY * (1f - effectiveZoom) + (zoomState.panY + panChange.y) * effectiveZoom)
+                                    (cRelY * (1f - effectiveZoom) + zoomState.panY * effectiveZoom + panChange.y)
                                         .coerceIn(-maxPanY, maxPanY)
                                 } else 0f
                                 zoomState.update(newZoom, newPanX, newPanY)
