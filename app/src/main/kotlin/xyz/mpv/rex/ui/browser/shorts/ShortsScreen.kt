@@ -224,6 +224,11 @@ data class ShortsScreen(
             } else {
                 var mpvView by remember { mutableStateOf<MPVView?>(null) }
                 var isPlayerReady by remember { mutableStateOf(false) }
+                // Latched flag: becomes true the first time the player reports ready,
+                // and is only reset when there's genuinely nothing to show (empty list
+                // / end card). Normal swipe never resets it, so the surface stays
+                // visible and the thumbnail never re-flashes during video-to-video swipes.
+                var playerEverReady by remember { mutableStateOf(false) }
                 var playingPageIndex by remember { mutableIntStateOf(0) }
 
                 var currentPlaybackProgress by remember { mutableFloatStateOf(0f) }
@@ -317,6 +322,7 @@ data class ShortsScreen(
                             hasRestoredInitialPage = true
                         } else {
                             isPlayerReady = false
+                            playerEverReady = false
                             MPVLib.setPropertyBoolean("pause", true)
                         }
                         lastHandledTab = activeTab
@@ -338,8 +344,11 @@ data class ShortsScreen(
                             .background(Color.Black)
                             .graphicsLayer {
                                 translationY = -scrollOffset + (playingPageIndex * heightPx)
+                                // Uses the latched playerEverReady instead of live isPlayerReady:
+                                // once we've had a first ready frame, the surface stays visible
+                                // across swipes (no thumbnail flash, no black flash).
                                 alpha = if (
-                                    isPlayerReady &&
+                                    playerEverReady &&
                                     displayedShorts.isNotEmpty() &&
                                     playingPageIndex < displayedShorts.size &&
                                     pagerState.currentPage < displayedShorts.size
@@ -352,8 +361,11 @@ data class ShortsScreen(
                             onPlayerReadyChange = { ready ->
                                 if (ready) {
                                     isPlayerReady = true
+                                    playerEverReady = true
                                     playingPageIndex = pagerState.currentPage
                                 }
+                                // Deliberately ignore ready=false on the swipe path so the
+                                // surface isn't hidden while MPV swaps decoders.
                             },
                             onProgressUpdate = { timePos, duration ->
                                 currentPlaybackProgress = if (duration > 0) {
@@ -436,6 +448,15 @@ data class ShortsScreen(
                         if (mpvView != null) {
                             MPVLib.setPropertyString("prefetch-playlist", "yes")
                             MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+                            // --- Pause/unpause smoothness (5 lines) ---
+                            // Keep the audio device open while paused (feeds silence) so
+                            // resuming doesn't rebuild the output device.
+                            MPVLib.setPropertyString("audio-stream-silence", "yes")
+                            // Don't enter MPV's internal buffering state on resume.
+                            MPVLib.setPropertyString("cache-pause", "no")
+                            MPVLib.setPropertyString("cache-pause-initial", "no")
+                            // Pin sample rate so the audio HAL doesn't renegotiate on resume.
+                            MPVLib.setPropertyString("audio-samplerate", "48000")
                         }
                     }
 
@@ -464,6 +485,7 @@ data class ShortsScreen(
                             } else {
                                 MPVLib.setPropertyBoolean("pause", true)
                                 isPlayerReady = false
+                                playerEverReady = false
                             }
                         }
                     }
@@ -492,7 +514,9 @@ data class ShortsScreen(
                             lovedPaths = lovedPaths,
                             favoritePaths = favoritePaths,
                             blockedPaths = blockedPaths,
-                            isPlayerReady = isPlayerReady,
+                            // Pass the latched flag instead of live isPlayerReady so the
+                            // per-page thumbnail crossfade doesn't re-fire on every swipe.
+                            isPlayerReady = playerEverReady,
                             currentSpeed = currentSpeed,
                             playingPageIndex = playingPageIndex,
                             playbackProgress = currentPlaybackProgress,
