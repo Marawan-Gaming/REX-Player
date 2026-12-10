@@ -119,7 +119,15 @@ fun ShortsPlayerHost(
         runCatching {
             MPVLib.setPropertyString("loop-file", "inf")
             MPVLib.setPropertyString("hwdec", "mediacodec-copy")
+            MPVLib.setPropertyString("framedrop", "no")
             MPVLib.setPropertyString("vd-lavc-framedrop", "none")
+            MPVLib.setPropertyString("audio-stream-silence", "yes")
+            MPVLib.setPropertyString("prefetch-playlist", "yes")
+            MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
+            MPVLib.setPropertyString("demuxer-readahead-secs", "20")
+            MPVLib.setPropertyString("cache-pause", "no")
+            MPVLib.setPropertyString("cache-pause-initial", "no")
+            MPVLib.setPropertyString("hr-seek", "yes")
         }
         MPVLib.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64)
