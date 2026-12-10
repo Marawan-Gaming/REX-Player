@@ -11,7 +11,6 @@ import xyz.mpv.rex.database.dao.ShortsMediaDao
 import xyz.mpv.rex.database.entities.ShortsMediaEntity
 import xyz.mpv.rex.database.repository.VideoMetadataCacheRepository
 import xyz.mpv.rex.domain.media.model.Video
-import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
 import xyz.mpv.rex.preferences.BrowserPreferences
 import xyz.mpv.rex.utils.media.MediaFormatter
 import xyz.mpv.rex.utils.media.ShortsDiscoveryOps
@@ -45,7 +44,6 @@ class ShortsViewModel(
     private val shortsMediaDao: ShortsMediaDao by inject()
     private val browserPreferences: BrowserPreferences by inject()
     private val metadataCache: VideoMetadataCacheRepository by inject()
-    private val thumbnailRepository: ThumbnailRepository by inject()
 
     private val favoritesPrefs = application.getSharedPreferences(PREFS_FAVORITES, Context.MODE_PRIVATE)
 
@@ -63,7 +61,7 @@ class ShortsViewModel(
 
     val lovedPaths: StateFlow<Set<String>> = shortsMediaDao.observeAllShortsMedia()
         .map { list -> list.filter { it.isLoved }.map { it.path }.toSet() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     private val _favoritePaths = MutableStateFlow(
         favoritesPrefs.getStringSet(KEY_FAVORITE_PATHS, emptySet())?.toSet() ?: emptySet()
@@ -72,7 +70,7 @@ class ShortsViewModel(
 
     val blockedPaths: StateFlow<Set<String>> = shortsMediaDao.observeAllShortsMedia()
         .map { list -> list.filter { it.isBlocked }.map { it.path }.toSet() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     val autoSwipe: StateFlow<Boolean> = browserPreferences.autoSwipeShorts.changes()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), browserPreferences.autoSwipeShorts.get())
@@ -165,168 +163,4 @@ class ShortsViewModel(
 
                 val random = Random(System.nanoTime())
                 val shuffled = received.shuffled(random)
-                val ordered = if (requestedInitial != null) {
-                    listOf(requestedInitial!!) + shuffled
-                } else {
-                    shuffled
-                }
-
-                sessionAllShorts = ordered
-                _shorts.value = ordered
-                _totalShortsCount.value = ordered.size
-            } finally {
-                _isLoading.value = false
-            }
-        }
-    }
-
-    /** Blocked-only feed; inherently a full scan, so it stays a single pass. */
-    private suspend fun loadBlockedShorts(): List<Video> {
-        val blockedInDb = shortsMediaDao.getAllShortsMedia().filter { it.isBlocked }
-        val configuredFoldersSet = browserPreferences.shortsSourceFolders.get()
-        val flatFolders = xyz.mpv.rex.utils.storage.CoreMediaScanner.getFlatMediaFolders(getApplication())
-        val filteredFolders = if (configuredFoldersSet.isNotEmpty()) {
-            flatFolders.filter { it.path in configuredFoldersSet }
-        } else {
-            flatFolders
-        }
-        val allVideos = filteredFolders.flatMap { folder ->
-            xyz.mpv.rex.utils.storage.VideoScanUtils.getVideosInFolder(getApplication(), folder.path)
-        }.filter { !it.isAudio }
-
-        val blockedPathsSet = blockedInDb.map { it.path }.toSet()
-        val blockedVideos = allVideos.filter { it.path in blockedPathsSet }
-
-        val fileTriples = blockedVideos.mapNotNull { video ->
-            val file = java.io.File(video.path)
-            if (file.exists()) Triple(file, video.uri, video.displayName) else null
-        }
-        val metadataMap = metadataCache.getOrExtractMetadataBatch(fileTriples)
-        return blockedVideos.map { video ->
-            val metadata = metadataMap[video.path]
-            if (metadata != null) {
-                video.copy(
-                    duration = metadata.durationMs,
-                    durationFormatted = MediaFormatter.formatDuration(metadata.durationMs),
-                    width = metadata.width,
-                    height = metadata.height,
-                    fps = metadata.fps,
-                    resolution = MediaFormatter.formatResolutionWithFps(metadata.width, metadata.height, metadata.fps),
-                    hasEmbeddedSubtitles = metadata.hasEmbeddedSubtitles,
-                    subtitleCodec = metadata.subtitleCodec
-                )
-            } else {
-                video
-            }
-        }
-    }
-
-    fun getInitialPageIndex(initialVideoPath: String? = null, blockedOnly: Boolean = false): Int {
-        val currentShorts = getDisplayedShorts(blockedOnly)
-        if (currentShorts.isEmpty()) return 0
-        if (initialVideoPath != null) {
-            val idx = currentShorts.indexOfFirst { it.path == initialVideoPath }
-            if (idx != -1) return idx
-        }
-        if (blockedOnly) return 0
-        return getSavedPageForTab(_activeTab.value).coerceIn(0, (currentShorts.size - 1).coerceAtLeast(0))
-    }
-
-    fun onShortSettled(video: Video) {
-        browserPreferences.lastWatchedShortPath.set(video.path)
-    }
-
-    suspend fun getThumbnail(video: Video): Bitmap? {
-        return thumbnailRepository.getThumbnail(video, 1080, 1920, forceFirstFrame = true)
-    }
-
-    fun syncPlaybackSpeed() {
-        MPVLib.setPropertyDouble("speed", _currentSpeed.value)
-    }
-
-    fun setPlaybackSpeed(speed: Double) {
-        MPVLib.setPropertyDouble("speed", speed)
-        _currentSpeed.value = speed
-    }
-
-    fun cycleSpeed() {
-        val speeds = listOf(1.0, 1.5, 2.0, 0.5)
-        val current = _currentSpeed.value
-        val nextIndex = (speeds.indexOf(current) + 1) % speeds.size
-        setPlaybackSpeed(speeds[nextIndex])
-    }
-
-    fun toggleAutoSwipe() {
-        val newState = !browserPreferences.autoSwipeShorts.get()
-        browserPreferences.autoSwipeShorts.set(newState)
-    }
-
-    fun toggleLove(video: Video) {
-        viewModelScope.launch {
-            val current = shortsMediaDao.getShortsMediaByPath(video.path)
-            val isLoved = current?.isLoved ?: false
-            val newEntity = current?.copy(isLoved = !isLoved)
-                ?: ShortsMediaEntity(path = video.path, isLoved = true)
-            shortsMediaDao.upsert(newEntity)
-        }
-    }
-
-    fun toggleFavorite(video: Video) {
-        val updated = _favoritePaths.value.toMutableSet()
-        if (!updated.add(video.path)) {
-            updated.remove(video.path)
-        }
-        _favoritePaths.value = updated.toSet()
-        favoritesPrefs.edit().putStringSet(KEY_FAVORITE_PATHS, HashSet(updated)).apply()
-    }
-
-    fun toggleBlock(video: Video) {
-        viewModelScope.launch {
-            val current = shortsMediaDao.getShortsMediaByPath(video.path)
-            val isBlocked = current?.isBlocked ?: false
-            val newEntity = current?.copy(isBlocked = !isBlocked)
-                ?: ShortsMediaEntity(path = video.path, isBlocked = true, addedDate = System.currentTimeMillis())
-            shortsMediaDao.upsert(newEntity)
-        }
-    }
-
-    fun deleteShort(video: Video) {
-        viewModelScope.launch {
-            val currentList = _shorts.value
-            val updatedList = currentList.filter { it.path != video.path }
-            _shorts.value = updatedList
-            _totalShortsCount.value = updatedList.size
-            if (currentLoadedBlockedOnly == false) {
-                sessionAllShorts = updatedList
-            }
-            if (_favoritePaths.value.contains(video.path)) {
-                val updatedFavs = _favoritePaths.value - video.path
-                _favoritePaths.value = updatedFavs
-                favoritesPrefs.edit().putStringSet(KEY_FAVORITE_PATHS, HashSet(updatedFavs)).apply()
-            }
-            shortsMediaDao.deleteByPath(video.path)
-
-            withContext(NonCancellable + Dispatchers.IO) {
-                delay(1000)
-                val file = java.io.File(video.path)
-                if (file.exists()) {
-                    file.delete()
-                }
-            }
-        }
-    }
-
-    companion object {
-        private const val PREFS_FAVORITES = "shorts_favorites_prefs"
-        private const val KEY_FAVORITE_PATHS = "favorite_paths"
-
-        private var sessionAllShorts: List<Video>? = null
-        private var sessionActiveTab: ShortsTab = ShortsTab.FOR_YOU
-        private val sessionPageByTab = mutableMapOf<ShortsTab, Int>()
-
-        fun factory(application: Application) = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = ShortsViewModel(application) as T
-        }
-    }
-}
+                val ordered
