@@ -110,19 +110,7 @@ fun ShortsPlayerHost(
         MpvConfigSync.prepare(context)
 
         mpvView.initialize(context.filesDir.path, context.cacheDir.path)
-        runCatching {
-            MPVLib.setPropertyString("ao", "opensles")
-            MPVLib.setPropertyString("loop-file", "inf")
-            MPVLib.setPropertyString("demuxer-max-bytes", "67108864")
-            MPVLib.setPropertyString("demuxer-readahead-secs", "20")
-            MPVLib.setPropertyString("audio-stream-silence", "no")
-            MPVLib.setPropertyString("audio-buffer", "0.04")
-            MPVLib.setPropertyString("cache-pause", "no")
-            MPVLib.setPropertyString("cache-pause-initial", "no")
-            MPVLib.setPropertyString("framedrop", "no")
-            MPVLib.setPropertyString("hr-seek", "yes")
-            MPVLib.setPropertyString("hr-seek-framedrop", "no")
-        }
+        MPVLib.setPropertyString("loop-file", "inf")
         MPVLib.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64)
         MPVLib.addObserver(observer)
